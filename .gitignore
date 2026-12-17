@@ -1,0 +1,10 @@
+/output/
+**/node_modules/
+**/dist/
+**/data/
+**/tmp/
+**/.env*
+**/*.log
+**/*.sqlite*
+*.psd
+*.zip
