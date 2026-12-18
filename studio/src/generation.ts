@@ -16,6 +16,7 @@ type Job = {
   ratio?: string
   size?: Slide['size']
   error?: string
+  warning?: string
 }
 const pendingKey = 'union-codex-job'
 
@@ -54,7 +55,7 @@ export async function waitForImage(id: string, progress: (stage: string) => void
     }
     if (pendingJob() === id) sessionStorage.removeItem(pendingKey)
     if (job.status !== 'done' || !job.asset) throw Error(job.error || '底图生成失败，请重试。')
-    return { asset: job.asset, record: job.record, copy: job.copy, ratio: job.ratio, size: job.size, poster: job.poster }
+    return { asset: job.asset, warning: job.warning, record: job.record, copy: job.copy, ratio: job.ratio, size: job.size, poster: job.poster }
   }
 }
 

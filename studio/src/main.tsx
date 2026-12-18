@@ -635,7 +635,7 @@ function App() {
     if (!id || !ready) return
     notify('上次生成的底图完成后会加入素材库')
     waitForImage(id, () => {})
-      .then(async ({ asset, copy, ratio, size, poster, record }) => {
+      .then(async ({ asset, copy, ratio, size, poster, record, warning }) => {
         update((prev) =>
           prev
             ? { ...prev, assets: [asset, ...prev.assets.filter(item => item.id !== asset.id)],
@@ -657,7 +657,7 @@ function App() {
             pages: [{ ...initialSlide(asset, ratio, size), ...poster }],
           } })
         }
-        notify('上次生成的底图已加入素材库')
+        notify(warning ? '底图已保留。' + warning : '上次生成的底图已加入素材库')
       })
       .catch((error) => notify(err(error)))
   }, [ready, notify])
@@ -994,7 +994,7 @@ function App() {
           <ModalTitle title="使用帮助" close={() => tips(false)} />
           <div className="help">
             <h3>新增品牌</h3>
-            <p>在创作台点「新增品牌」，粘贴小红书主页链接或完整分享口令，点「导入品牌」。核对品牌档案后点「启用并进入创作台」，即可按该账号的风格创作。切换创作账号请用主题输入框下方的账号菜单。</p>
+            <p>在创作台点「新增品牌」，粘贴小红书主页链接或完整分享口令，选择 OpenAI API 或 Codex 分析，点「导入品牌」。核对品牌档案后点「启用并进入创作台」，即可按该账号的风格创作。</p>
             <h3>选题与配图</h3>
             <p>
               选择画幅和页数，点「开始创作」打开画布。新品牌输入主题后，可点「AI 创作」确认生成设置。点击素材预览原图，按 Esc 返回编辑。预览时可以添加参考图、添加为新页或更换底图。
@@ -1002,10 +1002,11 @@ function App() {
             </p>
             <h3>生成图文</h3>
             <p>
-              描述主题和画面后，点「AI 生成图文」选择生图方式。用 Codex 可生成图文初稿，也可单独写配文。
-              配置 API 密钥后，可用 MiniMax、Seedream 或 GPT Image 生成 3:4 底图，保留已有文字。
-              Codex 和 MiniMax 最多可用 9 张参考图，Seedream 和 GPT Image 最多可用 1 张。
+              在「AI 生成图文」勾选「使用 API」，选 OpenAI 可生成带文字和配文的初稿。只想换图时，选择「无字底图」或「保留画面文字」。MiniMax 和 Seedream 也可生成底图。
+              取消勾选后使用 Codex 订阅。Codex 和 MiniMax 最多可用 9 张参考图，Seedream 和 OpenAI 最多 1 张。
             </p>
+            <h3>标题与配文</h3>
+            <p>在「标题与配文」中点「AI 写配文」或「AI 再写一版」。可单独选择 OpenAI API 写作，按当前配图和要求生成文案，预览后再替换原稿。</p>
             <h3>排版与保存</h3>
             <p>
               在「画面」里编辑当前页的文字。按 Ctrl + S 保存作品。

@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { apiDefault } from './api-default'
+import { useOpenAIKey } from './OpenAIKey'
 import { err, request } from './lib'
 
 export type Summary = {
@@ -16,6 +18,7 @@ export type Summary = {
 }
 type Job = {
   id: string
+  provider?: 'codex' | 'openai'
   status: 'running' | 'done' | 'failed' | 'stopped' | 'activated'
   stage: string
   notes: number
@@ -31,6 +34,8 @@ const resumeKey = 'studio-pending-brand'
 // Resume only the job started in this tab.
 export function useBrandImport() {
   const [ticket, track] = useState(() => sessionStorage.getItem(resumeKey))
+  const [viaApi, setViaApi] = useState(apiDefault)
+  const keyCheck = useOpenAIKey(viaApi && !ticket)
   const [job, update] = useState<Job>()
   const [pending, wait] = useState<Action>()
   const [error, report] = useState('')
@@ -42,6 +47,7 @@ export function useBrandImport() {
     if (id) sessionStorage.setItem(resumeKey, id)
     else sessionStorage.removeItem(resumeKey)
     track(id)
+    if (next) setViaApi(next.provider === 'openai')
     update(next)
     disconnect(false)
   }
@@ -77,21 +83,31 @@ export function useBrandImport() {
     try {
       await task()
     } catch (e) {
-      report(err(e))
+      if (action === 'start' && viaApi && e instanceof Error && 'status' in e && e.status === 503)
+        keyCheck.recheck()
+      else report(err(e))
     } finally {
       wait(undefined)
     }
   }
 
   function start(input: string, login: boolean) {
+    if (!keyCheck.ready) return
     void run('start', async () => {
-      const { job: next } = await request<{job: Job}>(endpoint, 'POST', { input, login })
+      const { job: next } = await request<{job: Job}>(endpoint, 'POST', {
+        input, login, ...(viaApi && { provider: 'openai' }),
+      })
       remember(next)
     })
   }
 
   return {
-    job, pending, error, offline, resuming: !!ticket && !job,
+    job, pending, error, offline, viaApi, keyCheck, resuming: !!ticket && !job,
+    setViaApi: (enabled: boolean) => {
+      report('')
+      if (!job?.needsLogin) remember()
+      setViaApi(enabled)
+    },
     reconnect: () => refresh(n => n + 1),
     reset: () => { remember(); report('') },
     start,

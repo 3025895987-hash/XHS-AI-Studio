@@ -1,3 +1,5 @@
+import { apiDefault } from './api-default'
+import { OpenAIKeyStatus, useOpenAIKey } from './OpenAIKey'
 import { useEffect, useRef, useState } from 'react'
 import {
   AlignCenter,
@@ -391,7 +393,11 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
   const references = byBrand[referenceKey] ?? []
   const setReferences = (items: Reference[], key = referenceKey) =>
     setByBrand(prev => ({ ...prev, [key]: items }))
-  const [provider, setProvider] = useState<ImageProvider>('codex')
+  const [viaApi, setViaApi] = useState(apiDefault)
+  const [apiService, setApiService] = useState<Exclude<ImageProvider, 'codex'>>('openai')
+  const provider: ImageProvider = viaApi ? apiService : 'codex'
+  const [copyViaApi, setCopyViaApi] = useState(apiDefault)
+  const copyKey = useOpenAIKey(modal === 'write' && copyViaApi)
   const [connection, setConnection] = useState<Connection | 'offline' | null>(null)
   const [checks, recheck] = useState(0)
   const [stage, setStage] = useState('')
@@ -412,7 +418,7 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
   useEffect(() => {
     if (modal !== 'ai') return
     let active = true
-    request<Connection>('image-providers')
+    request<Connection>(viaApi ? 'image-providers?mode=api' : 'image-providers')
       .then((value) => {
         if (active) setConnection(value)
       })
@@ -422,7 +428,7 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
     return () => {
       active = false
     }
-  }, [modal, checks])
+  }, [modal, checks, viaApi])
   const [format, selectFormat] = useState('psd')
   const [percent, setPercent] = useState<number | null>(null)
   const drag = useRef<Action | null>(null),
@@ -453,7 +459,9 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
         !p.imageId && !p.logoId && !p.brand.trim() && !hasArtworkText(p) ? [i + 1] : [])
     : []
   const preserveText = hasText || /(?:仅|只要|只做|只生成)(?:一张)?(?:无字)?底图|(?:不加|不要|不含|不带|无需)(?:任何)?文字|无字(?:版|底图|海报)/.test(prompt)
-  const layoutMode = apiProvider ? 'background' : mode ?? (preserveText ? 'background' : 'poster')
+  const backgroundOnly = provider === 'minimax' || provider === 'seedream'
+  const layoutMode = backgroundOnly ? 'background' : mode ?? (preserveText ? 'background' : 'poster')
+  const apiPoster = provider === 'openai' && layoutMode === 'poster'
   const imageIds = work.pages.map((p) => p.imageId).filter(Boolean)
   const brief: PromptProps = {
     text: prompt,
@@ -705,10 +713,10 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
     try {
       id ??= await submitImage(work, at, references, layoutMode, provider)
       setStage('正在获取生图进度…')
-      const { asset, copy, poster, record } = await waitForImage(id, setStage)
+      const { asset, copy, poster, record, warning } = await waitForImage(id, setStage)
       setInterrupted(null)
       const missingLayout = layoutMode === 'poster' && !poster
-      const missingCopy = !apiProvider && !copy
+      const missingCopy = (!apiProvider || apiPoster) && !copy
       ctx.set({
         assets: [asset, ...ctx.db.assets.filter((item) => item.id !== asset.id)],
         ...(record && { generations: [record, ...ctx.db.generations.filter(r => r.id !== record.id)] }),
@@ -723,7 +731,7 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
         markArchived(updated)
       setShelf('page')
       setCopyMissing(missingCopy)
-      openTab(apiProvider ? 'art' : 'text')
+      openTab(apiProvider && !apiPoster ? 'art' : 'text')
       if (copy && hasCopy) {
         setLayoutNotice(missingLayout ? '底图已更新，未生成新的画面排版。' : '')
         suggest(copy)
@@ -732,7 +740,7 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
         show('')
         const missing = [missingLayout && '画面排版', missingCopy && '笔记文案'].filter(Boolean)
         if (missing.length) {
-          ctx.notify('底图已应用，未生成新的' + missing.join('和'))
+          ctx.notify(warning ? '底图已保留。' + warning : '底图已应用，未生成新的' + missing.join('和'))
         } else {
           ctx.notify(record ? '第 ' + record.version + ' 版已存入生成记录' : '底图已应用')
         }
@@ -755,12 +763,13 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
     show('write')
   }
   async function writeCopy() {
-    if (loading || (!copyPrompt.trim() && !imageIds.length && !hasCopy)) return
+    if (loading || !copyKey.ready || (!copyPrompt.trim() && !imageIds.length && !hasCopy)) return
     wait('copy')
     fail('')
     try {
       const { copy } = await request<{ copy: NoteCopy }>('copy', 'POST', {
         account: work.account,
+        provider: copyViaApi ? 'openai' : 'codex',
         prompt: copyPrompt,
         imageIds,
         previous: hasCopy ? { noteTitle: work.noteTitle, caption: work.caption } : undefined,
@@ -775,6 +784,9 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
         ctx.notify('标题和配文已生成')
       }
     } catch (error) {
+      // A configured key may still lack access to the selected model.
+      if (copyViaApi && error instanceof Error && 'status' in error && error.status === 503)
+        copyKey.recheck()
       fail(err(error))
     } finally {
       wait('')
@@ -1345,6 +1357,18 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
                 {names[work.account]}　·　
                 {imageIds.length ? imageIds.length + ' 张配图' : '按主题写作'}
               </p>
+              <label className="api-check">
+                <input type="checkbox" disabled={!!loading} checked={copyViaApi} aria-describedby="copy-cost"
+                  onChange={e => { setCopyViaApi(e.target.checked); fail('') }} />
+                使用 OpenAI API 写配文
+              </label>
+              <p className="hint" id="copy-cost">
+                {copyViaApi
+                  ? '将写作要求、品牌指引' + (hasCopy ? '、已有文案' : '') +
+                    (imageIds.length ? '、配图缩略图' : '') + '发给 OpenAI，按量计费。'
+                  : '使用 Codex 订阅额度。'}
+              </p>
+              <OpenAIKeyStatus check={copyKey} />
               <label htmlFor="copy-prompt">主题与写作要求</label>
               <textarea
                 id="copy-prompt"
@@ -1361,7 +1385,7 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
               />
               <button
                 className="btn primary full"
-                disabled={!!loading || (!copyPrompt.trim() && !imageIds.length && !hasCopy)}
+                disabled={!!loading || !copyKey.ready || (!copyPrompt.trim() && !imageIds.length && !hasCopy)}
                 onClick={writeCopy}
               >
                 {loading ? (
@@ -1513,17 +1537,23 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
                     {'　·　'}{s.ratio}{' '}
                     {canvasHeight === canvasWidth ? '方形' : canvasHeight > canvasWidth ? '竖版' : '横版'}
                   </span>
-                  {apiProvider ? <span className="ai-background">3:4 底图</span> : <div className="tabs row">
+                  {backgroundOnly ? <span className="ai-background">3:4 底图</span> : <div className="tabs row">
                     <button disabled={locked} aria-pressed={layoutMode === 'poster'}
                       onClick={() => setMode('poster')}>{hasText ? '重新排版' : '完整初稿'}</button>
                     <button disabled={locked} aria-pressed={layoutMode === 'background'}
                       onClick={() => setMode('background')}>{hasText ? '保留画面文字' : '无字底图'}</button>
                   </div>}
                 </div>
-                {apiProvider ? (
+                {apiPoster ? (
+                  <p className="ai-outcome">
+                    {count > 1 && '仅生成第 ' + (at + 1) + ' 页。'}
+                    结合品牌指引生成底图、可编辑的海报文字和配文。{hasCopy && '新配文可预览后再替换。'}
+                    {canvasWidth * 4 !== canvasHeight * 3 && '3:4 底图将按画布比例裁切。'}
+                  </p>
+                ) : apiProvider ? (
                   <p className="ai-outcome">
                     {count > 1 ? '仅生成第 ' + (at + 1) + ' 页底图' : '仅生成底图'}，保留画面文字和笔记文案。
-                    {canvasWidth * 4 !== canvasHeight * 3 && '底图将按画布比例裁切。'}
+                    {canvasWidth * 4 !== canvasHeight * 3 && '3:4 底图将按画布比例裁切。'}
                   </p>
                 ) : (brand.imported || count > 1) && (
                   <p className="ai-outcome">
@@ -1535,19 +1565,19 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
                   </p>
                 )}
                 <PromptField value={brief} place="dialog"
-                  placeholder={apiProvider ? '描述底图的主体、构图、配色和氛围…' : undefined} />
+                  placeholder={apiProvider && !apiPoster ? '描述底图的主体、构图、配色和氛围…' : undefined} />
                 {current?.generation && scope.includes(current) && (
                   <button
                     className="link ai-reuse"
+                    title="复用提示词和参考图，保留当前生图方式与排版选项"
                     disabled={locked}
                     onClick={() => {
                       const settings = current.generation!
                       if (settings.references.some((r) => !ctx.pics.has(r.id))) {
                         return fail('部分参考图已不可用，请重新选择。')
                       }
-                      if (settings.provider && Object.hasOwn(imageProviders, settings.provider)) {
-                        setProvider(settings.provider)
-                      }
+                      // A saved image must never change the selected billing route.
+                      if (!backgroundOnly) setMode(layoutMode)
                       brief.onChange(settings.prompt)
                       setReferences(settings.references)
                       fail('')
@@ -1571,24 +1601,38 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
                 />
               </div>
               <div className="ai-end">
+                {viaApi && !locked && !overLimit && (
+                  <p className="hint api-transfer">
+                    提示词{apiPoster && '、品牌指引、新底图缩略图'}
+                    {references.length > 0 && '和所选的 ' + references.length + ' 张参考图'}
+                    将发送给 {imageProviders[apiService].service}。
+                  </p>
+                )}
                 {overLimit ? (
                   <p role="alert">
                     {imageProviders[provider].label} 参考图最多 {referenceLimit} 张，请移除多余图片或切换生图方式。
                   </p>
                 ) : problem && <p role="alert">{problem}</p>}
                 <div className="ai-submit">
-                  <label className="ai-provider row">
-                    生图方式
-                    <select aria-label="生图方式" value={provider} disabled={locked}
-                      onChange={(e) => {
-                        setProvider(e.target.value as ImageProvider)
+                  <div className="ai-provider row">
+                    <label className="api-check">
+                      <input type="checkbox" checked={viaApi} disabled={locked} onChange={e => {
+                        setViaApi(e.target.checked)
+                        checkConnection()
+                      }} />
+                      使用 API
+                    </label>
+                    {viaApi ? (
+                      <select aria-label="生图方式" value={apiService} disabled={locked} onChange={e => {
+                        setApiService(e.target.value as typeof apiService)
                         fail('')
                       }}>
-                      {Object.entries(imageProviders).map(([id, { label }]) => (
-                        <option key={id} value={id}>{label}</option>
-                      ))}
-                    </select>
-                  </label>
+                        <option value="openai">OpenAI · GPT Image</option>
+                        <option value="minimax">{imageProviders.minimax.label}</option>
+                        <option value="seedream">{imageProviders.seedream.label}</option>
+                      </select>
+                    ) : <span className="ai-included">Codex 订阅</span>}
+                  </div>
                   <div className="image-status hint">
                     {generating ? (
                       <div className="row ai-progress">
@@ -1603,9 +1647,9 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
                       <span role="status">未能连接工作台，请检查后重新检测。</span>
                     ) : apiProvider ? (
                       <span role="status">
-                        {ready
-                          ? '提示词' + (references.length ? '和参考图' : '') + '将发送给 ' + apiProvider.service + '，可能计费。'
-                          : '请先在本机配置 ' + apiProvider.key + '。'}
+                        {!ready ? '请先在本机配置 ' + apiProvider.key + '。'
+                          : apiPoster ? 'OpenAI 按量计费 · 1 次生图 + 1 次图文排版'
+                          : apiProvider.service + ' 按量计费 · 1 次生图'}
                       </span>
                     ) : !ready ? (
                       <span role="status">{connection.message || '请登录 Codex 后重新检测。'}</span>

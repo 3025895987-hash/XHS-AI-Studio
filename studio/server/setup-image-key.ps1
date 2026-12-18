@@ -15,7 +15,7 @@ if ($Seedream) {
 } elseif ($MiniMax) {
     Write-Host '请使用 MiniMax 国内版的按量付费 API Key。'
 } else {
-    Write-Host '请使用有图像生成权限的 OpenAI 项目密钥。'
+    Write-Host '品牌分析与配文需要支持图文输入的 OpenAI 模型。生成完整初稿还需要生图权限。'
 }
 Write-Host "密钥将以明文保存在本机 studio\$file，仅为当前 Windows 用户授予访问权限。"
 $secret = Read-Host '粘贴密钥，按回车保存，直接回车取消' -AsSecureString
@@ -46,8 +46,8 @@ try {
         $bytes = [Text.Encoding]::ASCII.GetBytes("$variable=$key`r`n")
         $stream.Write($bytes, 0, $bytes.Length)
     } finally { $stream.Dispose() }
-    Write-Host '已保存。请回到「AI 生成图文」中点击「重新检测」，或重新打开窗口。'
-    Write-Host '尚未联网验证密钥。生成图片时，所选平台可能按量计费。'
+    Write-Host '已保存。请回到工作台点击「重新检测」，或重新打开相应窗口。'
+    Write-Host '尚未联网验证密钥。调用 API 时，所选平台可能按量计费。'
 } catch {
     Write-Host '未能写入本机配置，请检查文件权限和现有配置。'
     exit 1

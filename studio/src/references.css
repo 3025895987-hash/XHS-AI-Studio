@@ -297,8 +297,32 @@
   flex-shrink: 0;
   color: #58675f;
   font-size: 13px;
+  gap: 12px;
+}
+.api-check, .note-dialog .api-check {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink);
+  font-size: 14px;
+  white-space: nowrap;
+}
+.api-check input {
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--green);
+  cursor: pointer;
+}
+.ai-included {
+  border-left: 1px solid var(--line);
+  padding-left: 12px;
 }
 .ai-provider select {
+  min-width: 0;
   height: 38px;
   padding: 0 8px;
   font-weight: 550;
@@ -335,6 +359,7 @@
     transform: rotate(360deg);
   }
 }
+.api-transfer { margin: 0 0 8px; }
 .ai-end [role='alert'] {
   font-size: 13px;
   margin: 0 0 6px;
@@ -425,6 +450,10 @@
   .ref-uses button {
     padding: 4px 9px;
   }
+}
+@media (min-width: 551px) and (max-width: 755px) {
+  .ai-submit {flex-wrap: wrap}
+  .ai-submit .image-status {order: 3; width: 100%}
 }
 @media (max-width: 550px) {
   .ai-dialog,

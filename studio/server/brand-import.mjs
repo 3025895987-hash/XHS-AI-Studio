@@ -13,7 +13,7 @@ function parseShare(input) {
 
 export function brandImports(api, {
   brands, store, dataDir, openXhs, fetchXhsImage, sync, isBusy,
-  collectBrand = collect, analyzeBrand = analyze,
+  collectBrand = collect, analyzeBrand = analyze, analyzeWithApi, apiReady,
 }) {
   let current, controller, preview;
   const running = () => current?.status === 'running';
@@ -29,7 +29,8 @@ export function brandImports(api, {
       job.notes = data.posts.length;
       job.images = data.posts.reduce((sum, post) => sum + post.images.length, 0);
       job.stage = '正在分析品牌风格';
-      const analysis = await analyzeBrand({...data, signal, progress: stage => { job.stage = stage; }});
+      const analyzeProfile = job.provider === 'openai' ? analyzeWithApi : analyzeBrand;
+      const analysis = await analyzeProfile({...data, signal, progress: stage => { job.stage = stage; }});
       signal.throwIfAborted();
       job.stage = '正在整理品牌图文';
       const brand = await brands.prepare(data, analysis, signal);
@@ -58,13 +59,17 @@ export function brandImports(api, {
     check(req.is('application/json'), '请提交品牌主页', 415);
     check(!running(), '已有品牌正在导入', 409);
     check(!isBusy() && sync.current()?.status !== 'running', '其他任务正在进行，请稍后重试', 409);
-    const {input, login = false} = req.body ?? {};
+    const {input, login = false, provider = 'codex'} = req.body ?? {};
     check(typeof login === 'boolean', '登录选项有误');
-    check(Object.keys(req.body ?? {}).every(key => ['input', 'login'].includes(key)), '请只提交品牌主页和登录选项');
+    check(Object.keys(req.body ?? {}).every(key => ['input', 'login', 'provider'].includes(key)), '请检查导入选项');
+    check(provider === 'codex' || provider === 'openai', '请选择品牌分析方式');
     const url = parseShare(input);
+    if (provider === 'openai') {
+      check(typeof analyzeWithApi === 'function' && apiReady?.() === true, '请先在本机配置 OPENAI_API_KEY', 503);
+    }
     controller = new AbortController();
     preview = undefined;
-    current = {id: randomUUID(), status: 'running', stage: '准备采集主页', notes: 0, images: 0};
+    current = {id: randomUUID(), provider, status: 'running', stage: '准备采集主页', notes: 0, images: 0};
     void run(current, url, login, controller.signal);
     res.status(202).json({job: current});
   });

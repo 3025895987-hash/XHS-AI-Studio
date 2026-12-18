@@ -8,6 +8,8 @@ import multer from 'multer';
 import { check, imageCatalog, maxImageSize, studioRoot, StudioError } from './catalog.mjs';
 import { createStore, option, pageCanvas, text } from './store.mjs';
 import { recommend } from './ai.mjs';
+import { analyzeBrand as analyzeProfile } from './brand-analysis.mjs';
+import { buildBrief } from './framework.mjs';
 import { localCodex } from './codex.mjs';
 import { createImageApi } from './image-api.mjs';
 import { imageProviders } from '../shared/image-providers.mjs';
@@ -53,9 +55,9 @@ function imageRequest(body, gallery, store, looks) {
   });
   const mode = option(body.mode ?? (provider !== 'codex' || title || subtitle ? 'background' : 'poster'),
     ['poster','background'], '排版方式');
-  check(provider === 'codex' || mode === 'background', '所选生图方式仅支持生成底图');
+  check(provider === 'codex' || provider === 'openai' || mode === 'background', '所选生图方式仅支持生成底图');
   return { provider, account:key, prompt, ...canvas, mode, layout, references,
-    brand:provider === 'codex' ? store.brands().find(b => b.account === key) : undefined };
+    brand:provider === 'codex' || mode === 'poster' ? store.brands().find(b => b.account === key) : undefined };
 }
 
 function fileName(original) {
@@ -125,7 +127,8 @@ export function createStudio({
   }));
   api.get('/generations/:id', (req, res) => res.json(store.generation(req.params.id)));
   api.get('/health', (_req, res) => res.json({ app: 'xhs-ai-studio', ready: true }));
-  api.get('/image-providers', async (_req, res) => {
+  api.get('/image-providers', async (req, res) => {
+    if (req.query.mode === 'api') return res.json(imageApi.status());
     let status;
     try { status = await codex.status(); }
     catch { status = { codex:false, message:'无法连接本机 Codex' }; }
@@ -153,7 +156,11 @@ export function createStudio({
   const sync = benchmarkSync({ gallery, store, dataDir, openXhs, fetchXhsImage });
   let busy = false;
   const importing = brandImports(api, {brands, store, dataDir, openXhs, fetchXhsImage,
-    sync, collectBrand, analyzeBrand, isBusy: () => busy});
+    sync, collectBrand, analyzeBrand, isBusy: () => busy,
+    apiReady: () => imageApi.status().openai,
+    analyzeWithApi: data => analyzeProfile(data, async ({groups, prompt, signal}) =>
+      JSON.parse(await imageApi.editorial.analyze({paths: groups.map(g => g.path), prompt, signal}))),
+  });
   api.get('/benchmarks/sync', (_req, res) => res.json({ job: sync.current() }));
   api.post('/benchmarks/sync', (req, res) => {
     check(!importing.running(), '正在导入品牌，请稍后同步',409);
@@ -195,6 +202,9 @@ export function createStudio({
   });
   api.post('/copy', async (req, res) => {
     check(!importing.running(), '正在导入品牌，请稍后创作', 409);
+    check(req.is('application/json'), '请提交正确的配文请求', 415);
+    const provider = option(req.body?.provider ?? 'codex', ['codex','openai'], '配文方式');
+    if (provider === 'openai') check(imageApi.status().openai, '请先在本机配置 OPENAI_API_KEY', 503);
     const key = store.account(req.body?.account);
     const prompt = text(req.body.prompt ?? '', 2000, '配文主题').trim();
     const previous = req.body.previous == null ? null : {
@@ -217,7 +227,8 @@ export function createStudio({
           '如果只改局部，就尊重原稿其余部分。若要另写一版，换开头和信息顺序，删掉没有依据的描写、经历和承诺，切勿只换同义词。\n' +
           JSON.stringify({ 上一版: previous });
       }
-      const copy = await codex.writeCopy({account: key, prompt, pictures, ...writing});
+      const writer = provider === 'openai' ? imageApi.editorial : codex;
+      const copy = await writer.writeCopy({account: key, prompt, pictures, ...writing});
       check(copy?.noteTitle && copy?.caption, '未收到完整的标题和配文，请重试。', 502);
       res.json({copy});
     } finally {
@@ -227,7 +238,7 @@ export function createStudio({
   api.post('/generate', (req, res) => {
     check(!importing.running(), '正在导入品牌，请稍后创作', 409);
     check(req.is('application/json'), '请提交正确的生图请求', 415);
-    const input = imageRequest(req.body, gallery, store, req.body?.provider === 'codex' ? imageIndex() : null);
+    const input = imageRequest(req.body, gallery, store, req.body?.provider === 'codex' || req.body?.mode === 'poster' ? imageIndex() : null);
     // The snapshot stays on this machine. Only the rendering request goes to the provider.
     const at = req.body.at ?? 0;
     const draft = store.project(req.body.draft ?? {
@@ -240,8 +251,9 @@ export function createStudio({
     draft.prompt = req.body.prompt;
     check(!busy, '上一项创作还在进行，请稍后再试', 429);
     const {provider, prompt, references} = input;
-    if (provider === 'codex') Object.assign(input, resolveSkills(input));
-    else check(imageApi.status()[provider], '请先配置所选平台的生图密钥，然后重新检测', 503);
+    const apiPoster = provider === 'openai' && input.mode === 'poster';
+    if (provider === 'codex' || apiPoster) Object.assign(input, resolveSkills(input));
+    if (provider !== 'codex') check(imageApi.status()[provider], '请先配置所选平台的生图密钥，然后重新检测', 503);
     busy = true;
     const job = { id:randomUUID(), provider, status:'running', stage:'准备参考图' };
     if (jobs.size >= 25) jobs.delete(jobs.keys().next().value);
@@ -251,17 +263,32 @@ export function createStudio({
       try {
         let buffer, copy, poster = null;
         const generation = { provider, prompt, references:references.map(({id,roles,note}) => ({id,roles,note})) };
+        const compose = async result => {
+          const layout = composePoster(input, result.poster);
+          if (apiPoster) check(layout, '海报文字无法排版，已保留原有文字和配文。', 422);
+          await checkContrast(layout, buffer, input.ratio);
+          poster = layout;
+          copy = result.copy;
+          generation.skills = { image:input.skills.image.name, copy:input.skills.copy.name };
+        };
         if (provider === 'codex') {
           const result = await codex.generate(input, stage => { job.stage = stage; });
           buffer = result.buffer;
-          copy = result.copy;
-          poster = composePoster(input, result.poster);
-          await checkContrast(poster, buffer, input.ratio);
-          generation.skills = { image:input.skills.image.name, copy:input.skills.copy.name };
+          await compose(result);
         } else {
           job.stage = '正在生成底图';
           buffer = await imageApi.generate({ provider, prompt,
+            ...(apiPoster && { brief:buildBrief({ ...input, ratio:'3:4' }) }),
             references:references.map(({path,instruction}) => ({path,instruction})) });
+          if (apiPoster) {
+            job.stage = '正在排版并撰写配文';
+            try {
+              await compose(await imageApi.editorial.planPoster(input, buffer));
+            } catch (error) {
+              // Keep the paid image and original text if the separate editorial step failed.
+              job.warning = error instanceof StudioError ? error.message : '排版和配文未完成';
+            }
+          }
         }
         job.stage = '整理图文';
         let record;

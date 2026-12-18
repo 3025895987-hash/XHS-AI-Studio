@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { parseEnv } from 'node:util';
 import sharp from 'sharp';
+import { createEditorialApi } from './openai-editorial.mjs';
 import { check, maxImageSize, studioRoot, StudioError } from './catalog.mjs';
 import { imageProviders } from '../shared/image-providers.mjs';
 
@@ -12,7 +13,7 @@ const arkFormat = /^(?:ark-|[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$)/i;
 function settings(directory, env) {
   function read(file) {
     try {
-      return parseEnv(readFileSync(join(directory, file), 'utf8'));
+      return parseEnv(readFileSync(isAbsolute(file) ? file : join(directory, file), 'utf8'));
     } catch {
       return {};
     }
@@ -22,13 +23,17 @@ function settings(directory, env) {
     || shared.MINIMAX_API_KEY?.trim() || '';
   const seedream = env.ARK_API_KEY?.trim() || read('.env.seedream').ARK_API_KEY?.trim()
     || shared.ARK_API_KEY?.trim() || '';
-  const openai = env.OPENAI_API_KEY?.trim() || shared.OPENAI_API_KEY?.trim() || '';
+  // An explicit server-side path lets multiple local installations share a single key.
+  const keyFile = shared.OPENAI_ENV_FILE?.trim();
+  const openai = env.OPENAI_API_KEY?.trim() || shared.OPENAI_API_KEY?.trim()
+    || (keyFile && isAbsolute(keyFile) && !/^[\\/]{2}/.test(keyFile) && read(keyFile).OPENAI_API_KEY?.trim()) || '';
   return {
     keys: {
       minimax: minimax === openai || /^sk-proj-/i.test(minimax) || arkFormat.test(minimax) ? '' : minimax,
       seedream: arkFormat.test(seedream) ? seedream : '',
       openai: arkFormat.test(openai) || /^sk-api-/i.test(openai) ? '' : openai,
     },
+    textModel: env.OPENAI_TEXT_MODEL?.trim() || shared.OPENAI_TEXT_MODEL?.trim(),
     openaiModel: env.OPENAI_IMAGE_MODEL?.trim() || shared.OPENAI_IMAGE_MODEL?.trim() || 'gpt-image-2',
   };
 }
@@ -73,8 +78,8 @@ function imagePrompt(prompt, references) {
   ].join('\n');
 }
 
-async function imageRequest(provider, prompt, references, openaiModel) {
-  const params = { output_format: 'png', prompt: imagePrompt(prompt, references) };
+async function imageRequest(provider, prompt, references, openaiModel, brief) {
+  const params = { output_format: 'png', prompt: brief ?? imagePrompt(prompt, references) };
   if (provider === 'seedream') {
     const image = references.length ? await referenceImage(references[0].path, provider, 1) : null;
     return {
@@ -111,6 +116,9 @@ async function imageRequest(provider, prompt, references, openaiModel) {
 
 function providerError(provider, status, code) {
   const vendor = imageProviders[provider].service;
+  if (provider === 'openai' && ['credit_balance_exhausted', 'insufficient_quota', 'billing_hard_limit_reached'].includes(code)) {
+    return new StudioError('OpenAI API 可用额度不足，请检查组织余额和用量上限', 402);
+  }
   if (provider === 'seedream') {
     if (['AccountOverdueError', 'OperationDenied.ServiceOverdue'].includes(code)) status = 402;
     if (typeof code === 'string' && code.includes('SensitiveContentDetected')) {
@@ -154,7 +162,7 @@ export function createImageApi({ directory = studioRoot, env = process.env, fetc
     return Object.fromEntries(apiNames.map(id => [id, Boolean(keys[id])]));
   }
 
-  async function generate({ provider, prompt, references = [] }) {
+  async function generate({ provider, prompt, references = [], brief }) {
     check(apiNames.includes(provider), '请选择生图模型');
     const { keys, openaiModel } = settings(directory, env);
     check(keys[provider], '请先配置 ' + imageProviders[provider].service + ' 密钥', 503);
@@ -165,7 +173,7 @@ export function createImageApi({ directory = studioRoot, env = process.env, fetc
         '请检查参考图用途');
     }
 
-    const { url, body } = await imageRequest(provider, prompt, references, openaiModel);
+    const { url, body } = await imageRequest(provider, prompt, references, openaiModel, brief);
     const headers = { Authorization: 'Bearer ' + keys[provider] };
     if (typeof body === 'string') headers['Content-Type'] = 'application/json';
     const signal = AbortSignal.timeout(provider === 'minimax' ? 600_000 : 180_000);
@@ -179,5 +187,12 @@ export function createImageApi({ directory = studioRoot, env = process.env, fetc
       throw new StudioError('未收到有效的生图结果，请检查网络和用量后重试', 502);
     }
   }
-  return { status, generate };
+  const editorial = createEditorialApi({
+    fetch,
+    getSettings() {
+      const { keys, textModel } = settings(directory, env);
+      return { key:keys.openai, model:textModel };
+    },
+  });
+  return { status, generate, editorial };
 }

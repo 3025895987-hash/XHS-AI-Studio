@@ -105,6 +105,24 @@ dialog.brand-import {
   margin: 9px 0 6px;
   padding: 12px 14px;
 }
+.brand-api {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 16px 0 4px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.brand-api input {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  cursor: pointer;
+}
+.brand-api input:focus-visible {
+  outline: 2px solid #3a9d79;
+  outline-offset: 2px;
+}
 .brand-import .brand-actions .link {
   gap: 6px;
   font-size: 13px;

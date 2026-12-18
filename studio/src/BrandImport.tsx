@@ -3,6 +3,7 @@ import { ArrowRight, ArrowLeft, LoaderCircle, Sparkles } from 'lucide-react'
 import { type Ctx } from './lib'
 import { Modal, ModalTitle } from './ui'
 import { type Summary, useBrandImport } from './useBrandImport'
+import { OpenAIKeyStatus } from './OpenAIKey'
 import './brand-import.css'
 
 type Props = {
@@ -111,9 +112,18 @@ export function BrandImport({ ctx, close, refreshBrands }: Props) {
                 if (!job?.needsLogin && (job || error)) service.reset()
               }} />
           </label>
-          <p className="hint">读取主页前 10 篇可见图文，跳过视频。AI 将根据标题、正文和图片分析品牌定位、视觉风格和文案风格。</p>
+          <p className="hint">从主页前 10 篇可见图文中提炼品牌定位、视觉和文案风格，跳过视频。</p>
+          <label className="brand-api">
+            <input type="checkbox" disabled={busy} checked={service.viaApi}
+              aria-describedby="brand-analysis-cost" onChange={event => service.setViaApi(event.target.checked)} />
+            使用 OpenAI API 分析
+          </label>
+          <p className="hint" id="brand-analysis-cost">
+            {service.viaApi ? '账号名、笔记文字和缩略图将发送给 OpenAI，按用量计费。' : '使用 Codex 分析，消耗当前账号的额度。'}
+          </p>
+          <OpenAIKeyStatus check={service.keyCheck} />
           <div className="row brand-actions">
-            <button className="btn primary" type="submit" disabled={busy || !input.trim()}>
+            <button className="btn primary" type="submit" disabled={busy || !service.keyCheck.ready || !input.trim()}>
               {pending === 'start' ? '正在导入…' : job?.needsLogin ? '登录小红书并重试'
                 : job?.status === 'failed' ? '重新导入' : '导入品牌'}
               <ArrowRight size={16} />

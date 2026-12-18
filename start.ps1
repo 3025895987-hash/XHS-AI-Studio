@@ -15,18 +15,14 @@ if (-not (Test-UnionReady)) {
         & npm.cmd ci --no-audit --no-fund
         if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
     }
-    if (-not (Test-Path -LiteralPath 'dist\index.html')) {
+    $bundle = Get-Item -LiteralPath 'dist\index.html' -ErrorAction SilentlyContinue
+    $changed = -not $bundle -or (Get-ChildItem -LiteralPath 'src','shared','index.html','vite.config.ts','package-lock.json' -File -Recurse |
+        Where-Object { $_.LastWriteTimeUtc -gt $bundle.LastWriteTimeUtc } | Select-Object -First 1)
+    if ($changed) {
         & npm.cmd run build
         if ($LASTEXITCODE -ne 0) { throw 'Unable to build Studio' }
     }
     $env:UNION_CODEX_PORT = '4417'
-    if (-not $env:UNION_CODEX_EXE) {
-        $app = Get-AppxPackage -Name OpenAI.Codex -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($app -and $app.InstallLocation) {
-            $client = Join-Path $app.InstallLocation 'app\resources\codex.exe'
-            if (Test-Path -LiteralPath $client -PathType Leaf) { $env:UNION_CODEX_EXE = $client }
-        }
-    }
     $logDir = Join-Path $root 'tmp'
     [IO.Directory]::CreateDirectory($logDir) | Out-Null
     $log = Join-Path $logDir ('studio-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
@@ -38,5 +34,5 @@ if (-not (Test-UnionReady)) {
     }
     if (-not (Test-UnionReady)) { throw "Studio did not start. See $log.err.log" }
 }
-Write-Output "UNION Studio (Codex)  $base"
+Write-Output "UNION Studio  $base"
 if (-not $NoBrowser) { Start-Process $base }

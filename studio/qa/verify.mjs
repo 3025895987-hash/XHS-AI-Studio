@@ -23,6 +23,12 @@ const errors = []
 const calls = []
 const copyCalls = []
 const apiCalls = []
+const apiWriting = []
+const apiAnalysis = []
+const profile = {
+  industry: '运动', positioning: '运动课程', visualStyle: '纯色', copyStyle: '短句',
+  colors: ['#48643C'], imageSkill: '画面主体居中。', copySkill: '写明课程安排。',
+}
 const configured = { minimax: false, seedream: false, openai: false }
 let codexAvailable = true
 const generatedNote = {
@@ -57,6 +63,17 @@ const { app, db } = createStudio({
   dataDir: join(out, 'data'),
   imageApi: {
     status: () => ({ ...configured }),
+    editorial: {
+      async planPoster() { return {copy:generatedNote,poster:generatedPoster} },
+      async analyze(input) {
+        apiAnalysis.push(input)
+        return JSON.stringify(profile)
+      },
+      async writeCopy(input) {
+        apiWriting.push(input)
+        return editedNote
+      },
+    },
     async generate(input) {
       apiCalls.push(input)
       return mockOutput
@@ -69,12 +86,7 @@ const { app, db } = createStudio({
       posts: [{ noteId: '1'.repeat(24), title: 'Studio 体验课', caption: '周末见。', images: [mockOutput] }],
     }
   },
-  async analyzeBrand() {
-    return {
-      industry: '运动', positioning: '运动课程', visualStyle: '纯色', copyStyle: '短句',
-      colors: ['#48643C'], imageSkill: '画面主体居中。', copySkill: '写明课程安排。',
-    }
-  },
+  async analyzeBrand() { return profile },
   codex: {
     status: async () => ({ codex: codexAvailable, message: codexAvailable ? '' : '请登录 Codex' }),
     async generate(input, progress) {
@@ -118,6 +130,7 @@ async function editNote({ noteTitle, caption }) {
   await field('笔记标题').fill(noteTitle)
   await field('笔记配文').fill(caption)
 }
+const useApi = field('使用 API')
 const thumbs = find('.ref-thumb')
 const pages = find('.strip .art')
 const desktopPrompt = find('#prompt-top')
@@ -188,10 +201,17 @@ try {
   await find('.brand-input textarea').waitFor()
   assert.ok(await button('导入品牌').isDisabled())
   assert.equal(await find('.brand-import input[type=file]').count(), 0)
+  assert.ok(await find('.brand-api input').isChecked())
+  await button('重新检测').waitFor()
+  assert.match(await find('.api-key-status').innerText(), /OPENAI_API_KEY/)
+  await find('.brand-input textarea').fill('https://www.xiaohongshu.com/user/profile/' + 'a'.repeat(24))
+  assert.ok(await button('导入品牌').isDisabled())
+  assert.equal(importCount, 0)
   await snap('01-import')
   await page.setViewportSize(phone)
   await snap('01-import-mobile')
   await page.setViewportSize(laptop)
+  await find('.brand-api input').uncheck()
   await find('.brand-input textarea').fill('https://www.xiaohongshu.com/user/profile/' + 'a'.repeat(24))
   await click('导入品牌')
   await button('重新导入').waitFor()
@@ -348,6 +368,9 @@ try {
   await mobilePrompt.fill('春节网球大战')
   await snap('02-phone-prompt')
   await click('AI 生成图文')
+  assert.ok(await useApi.isChecked())
+  assert.equal(await field('生图方式').inputValue(), 'openai')
+  await useApi.uncheck()
   assert.equal(await dialogPrompt.inputValue(), '春节网球大战')
   await dialogPrompt.fill('')
   assert.ok(await button('生成并应用').isDisabled())
@@ -381,9 +404,8 @@ try {
   await click('AI 生成图文')
   await find('.ai-submit button:enabled').waitFor()
   const provider = field('生图方式')
-  assert.equal(await provider.inputValue(), 'codex')
-  assert.deepEqual(await provider.locator('option').evaluateAll(items => items.map(item => item.value)),
-    ['codex', 'minimax', 'seedream', 'openai'])
+  assert.equal(await useApi.isChecked(), false)
+  assert.equal(await provider.count(), 0)
   assert.doesNotMatch(
     await find('.ai-dialog').innerText(),
     /自动应用品牌规范|插入构图参考|团队共享|体验码/,
@@ -408,12 +430,16 @@ try {
   await click('完整初稿')
   assert.equal(await field('画面描述').inputValue(), '周末双打体验课')
   await snap('02-blank-ai')
+  await useApi.check()
+  assert.equal(await provider.inputValue(), 'openai')
+  assert.deepEqual(await provider.locator('option').evaluateAll(items => items.map(item => item.value)),
+    ['openai', 'minimax', 'seedream'])
   for (const [name, key] of Object.entries({minimax:'MINIMAX_API_KEY', seedream:'ARK_API_KEY', openai:'OPENAI_API_KEY'})) {
     await provider.selectOption(name)
     await button('重新检测').waitFor()
     assert.ok((await find('.image-status').innerText()).includes(key))
     assert.equal(await button('生成并应用').count(), 0)
-    assert.equal(await button('完整初稿').count(), 0)
+    assert.equal(await button('完整初稿').count(), name === 'openai' ? 1 : 0)
   }
   await snap('02-key-required')
   configured.openai = true
@@ -421,7 +447,7 @@ try {
   await find('.ai-submit button.primary:enabled').waitFor()
   assert.equal(await provider.inputValue(), 'openai')
   assert.equal(apiCalls.length, 0)
-  await provider.selectOption('codex')
+  await useApi.uncheck()
   assert.equal(await button('完整初稿').getAttribute('aria-pressed'), 'true')
   const prompt = '周末双打体验课，参考图 1 的排版、图 2 的构图和图 3 的人物配色。左上留白。'
   await field('画面描述').fill(prompt)
@@ -445,11 +471,12 @@ try {
   await click('后移')
   const three = [poster, court, pair]
   assert.deepEqual(await ids(thumbs), three)
+  await useApi.check()
   await provider.selectOption('openai')
   await find('.ai-end [role=alert]').filter({ hasText: '最多 1 张' }).waitFor()
   assert.ok(await button('生成并应用').isDisabled())
   assert.deepEqual(await ids(thumbs), three)
-  await provider.selectOption('codex')
+  await useApi.uncheck()
   assert.deepEqual(await ids(thumbs), three)
   assert.equal(await field('参考要求').inputValue(), notes[2])
   assert.equal(await button('配色').getAttribute('aria-pressed'), 'true')
@@ -719,6 +746,7 @@ try {
   await click('应用')
   await click('AI 生成图文')
   assert.equal(await button('保留画面文字').getAttribute('aria-pressed'), 'true')
+  await useApi.uncheck()
   await click('重新排版')
   await click('复用生图设置')
   assert.equal(await field('画面描述').inputValue(), revised)
@@ -764,10 +792,12 @@ try {
   assert.equal(detachedImages.length, 1)
   assert.notEqual(detachedImages[0], generated[0].id)
   await click('AI 再写一版')
+  await field('使用 OpenAI API 写配文').uncheck()
   await click('生成标题和配文')
   await click('保留原文')
   assert.deepEqual(await readNote(), generatedNote)
   await click('AI 再写一版')
+  await field('使用 OpenAI API 写配文').uncheck()
   await click('生成标题和配文')
   await click('使用新文案')
   assert.equal((await readNote()).noteTitle, '搭档，球场见')
@@ -797,12 +827,14 @@ try {
   await click('AI 写配文')
   assert.equal(await find('#copy-prompt').inputValue(), '双打搭档')
   assert.doesNotMatch(await find('.note-dialog').innerText(), /发给 Codex|仅生成文字/)
+  await field('使用 OpenAI API 写配文').uncheck()
   await click('生成标题和配文')
   await find('.edit-modal').waitFor({ state: 'hidden' })
   assert.match(copyCalls.at(-1).guide, /球落到底线/)
   assert.equal((await readNote()).noteTitle, '搭档，球场见')
   assert.deepEqual(await ids(pages), [])
   await click('AI 生成图文')
+  await useApi.uncheck()
   await click('生成并应用')
   await find('.image-status').filter({ hasText: '生成底图' }).waitFor()
   finish()
@@ -950,6 +982,11 @@ try {
   await record(1).click()
   await click('复制为新页')
   assert.deepEqual(await ids(pages), [...detachedImages, generated[0].id])
+  // This restored version already has three references. Keep them and choose the multi-image mode.
+  await click('AI 生成图文')
+  assert.ok((await thumbs.count()) > 1)
+  await useApi.uncheck()
+  await click('关闭')
   await tiles.first().click()
   await click('添加为参考图')
   await find('.ref-thumb').first().waitFor()
@@ -972,9 +1009,18 @@ try {
   const previousImage = initial.posts[0].images[0].id
   assert.deepEqual(await ids(find('.paper')), [previousImage])
   await click('返回工作台')
+  codexAvailable = false
   await click('新增品牌')
+  await find('.brand-api input').check()
   await find('.brand-input textarea').fill('https://www.xiaohongshu.com/user/profile/' + 'a'.repeat(24))
+  await find('.brand-actions button:enabled').waitFor()
+  await snap('27-api-brand')
   await click('导入品牌')
+  await button('更新并进入创作台').waitFor()
+  assert.equal(apiAnalysis.length, 1)
+  assert.equal(apiAnalysis[0].paths.length, 1)
+  assert.match(apiAnalysis[0].prompt, /Studio 体验课/)
+  await snap('27-api-profile')
   await click('更新并进入创作台')
   await find('.brand-import').waitFor({ state: 'hidden' })
   const newImage = (await library()).posts[0].images[0].id
@@ -988,7 +1034,6 @@ try {
   await snap('27-saved-image')
 
   // A direct image request works without a Codex session. Text and the existing layout stay local.
-  codexAvailable = false
   configured.minimax = true
   assert.equal(apiCalls.length, 0)
   await click('标题与配文')
@@ -997,13 +1042,15 @@ try {
   await field('主标题').fill('周末双打')
   await snap('28-image-entry')
   await click('AI 生成图文')
+  await useApi.uncheck()
   await button('重新检测').waitFor()
+  await useApi.check()
   await provider.selectOption('minimax')
   const apiBrief = '傍晚的室外网球场，两位搭档在网前击掌，左上方留白。'
   await field('画面描述').fill(apiBrief)
   await click('当前底图')
   await describe(0, ['光影'], '傍晚的自然光')
-  assert.match(await find('.image-status').innerText(), /参考图.*MiniMax.*计费/)
+  assert.match(await find('.image-status').innerText(), /MiniMax.*计费/)
   assert.match(await find('.ai-outcome').innerText(), /保留画面文字和笔记文案/)
   await snap('28-api-ready')
   await page.setViewportSize(phone)
@@ -1025,16 +1072,62 @@ try {
   assert.deepEqual(await readNote(), editedNote)
   assert.doesNotMatch(await find('.editor').innerText(), /未生成新的笔记文案/)
   await click('AI 生成图文')
-  await provider.selectOption('codex')
+  await useApi.uncheck()
   await click('复用生图设置')
-  assert.equal(await provider.inputValue(), 'minimax')
+  assert.equal(await useApi.isChecked(), false)
+  assert.equal(await provider.count(), 0)
   assert.deepEqual(await ids(thumbs), [previousImage])
   assert.equal(await field('画面描述').inputValue(), apiBrief)
   assert.equal(apiCalls.length, 1)
   await snap('28-api-reuse')
+  await useApi.check()
+  await provider.selectOption('openai')
+  await click('重新排版')
+  await find('.image-status').filter({ hasText: '1 次生图 + 1 次图文排版' }).waitFor()
+  await snap('29-openai')
+  await page.setViewportSize(phone)
+  await snap('29-openai-phone')
+  await page.setViewportSize(laptop)
+  await click('生成并替换')
+  await click('使用新文案')
+  assert.equal(apiCalls.length, 2)
+  assert.equal(apiCalls[1].provider, 'openai')
+  assert.ok(apiCalls[1].brief.includes(apiBrief))
+  assert.equal(calls.length, 4)
+  await click('标题与配文')
+  assert.deepEqual(await readNote(), generatedNote)
+  await click('画面')
+  assert.equal(await field('主标题').inputValue(), generatedPoster.title)
+  const previousCopies = copyCalls.length
+  configured.openai = false
+  await click('标题与配文')
+  await click('AI 再写一版')
+  await field('使用 OpenAI API 写配文').check()
+  await button('重新检测').waitFor()
+  assert.ok(await button('生成标题和配文').isDisabled())
+  assert.equal(apiWriting.length, 0)
+  configured.openai = true
+  await click('重新检测')
+  await find('.note-dialog button.primary:enabled').waitFor()
+  await find('#copy-prompt').fill('保留主题，缩短正文，用一句问题收尾。')
+  await snap('30-api-copy')
+  await page.setViewportSize(phone)
+  await snap('30-api-copy-mobile')
+  await page.setViewportSize(laptop)
+  await click('生成标题和配文')
+  await button('使用新文案').waitFor()
+  assert.equal(apiWriting.length, 1)
+  assert.ok(apiWriting[0].guide.includes(generatedNote.noteTitle))
+  assert.equal(apiWriting[0].pictures.length, 1)
+  await snap('30-api-review')
+  await click('使用新文案')
+  assert.deepEqual(await readNote(), editedNote)
+  assert.equal(copyCalls.length, previousCopies)
+  assert.equal(apiCalls.length, 2)
+  assert.equal(calls.length, 4)
   assert.deepEqual(errors, [])
   console.log(
-    'Passed: clean previews, version switching, generation archive, prompt editing and recovery, references, image and note generation, provider selection, API-only backgrounds, undo, edits, leave, reload, custom canvas, PNG and PSD layers. Simulated generation only.',
+    'Passed: brand analysis, full drafts, standalone copy, provider selection, API-only backgrounds, key checks, references, version recovery, undo, editing, reload, custom canvas, PNG and PSD layers. Simulated generation only.',
   )
 } catch (error) {
   console.error(errors, await find('dialog[open]').allInnerTexts())

@@ -151,6 +151,7 @@ test('欠费、审核、服务异常及无效结果不泄露远端原文，不�
     ['seedream', failed(400, 'InputImageSensitiveContentDetected'), 422],
     ['seedream', failed(200, 'OutputImageSensitiveContentDetected'), 422],
     ['seedream', () => Response.json({ data: [{ url: 'https://invalid.example' }] }), 502],
+    ['openai', failed(429, 'credit_balance_exhausted'), 402], ['openai', failed(429, 'insufficient_quota'), 402],
     ['openai', failed(401), 503], ['openai', failed(429), 429], ['openai', failed(500), 502],
     ['openai', () => new Response('private-info', { status: 403 }), 503],
     ['openai', () => Response.json({ data: [{ b64_json: 'bm90YW5pbWFnZQ==' }] }), 502],
@@ -167,4 +168,17 @@ test('欠费、审核、服务异常及无效结果不泄露远端原文，不�
     });
     assert.equal(fetch.mock.callCount(), before + 1);
   }
+});
+
+test('共享配置只获取指定 OpenAI 密钥，缺失时不可用', async t => {
+  const { directory, api, fetch } = await isolated(t, {});
+  const path = join(directory, 'local-settings');
+  await writeFile(join(directory, '.env'), 'OPENAI_ENV_FILE=' + path);
+  assert.equal(api.status().openai, false);
+  await writeFile(path, 'OPENAI_API_KEY=for-api\nMINIMAX_API_KEY=not-for-api\nOPENAI_IMAGE_MODEL=ignored');
+  assert.deepEqual(api.status(), { minimax:false, seedream:false, openai:true });
+  await api.generate({provider:'openai',prompt});
+  const req = fetch.mock.calls[0].arguments[1];
+  assert.equal(req.headers.Authorization, 'Bearer for-api');
+  assert.equal(JSON.parse(req.body).model, 'gpt-image-2');
 });

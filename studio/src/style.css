@@ -172,6 +172,19 @@ svg {
   font-size: 13px;
   line-height: 1.7;
 }
+.api-key-status {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #fff6e6;
+  color: #79501a;
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.api-key-status .link {
+  white-space: nowrap;
+}
 .file {
   display: none;
 }
