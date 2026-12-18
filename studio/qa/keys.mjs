@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdir, mkdtemp } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { createStudio } from '../server/index.mjs'
@@ -14,7 +14,8 @@ const out = await mkdtemp(join(tmp, 'qa-keys-'))
 console.log('Key management test artifacts', out)
 const errors = []
 const blocked = () => { errors.push('Unexpected external request'); throw Error('Offline test') }
-const imageApi = createImageApi({directory:out, env:{}, fetch:blocked})
+const env = {}
+const imageApi = createImageApi({directory:out, env, fetch:blocked})
 const { app, db } = createStudio({
   dataDir:join(out, 'data'), imageApi, collectBrand:blocked, openXhs:blocked,
   codex:{ status:blocked, generate:blocked, writeCopy:blocked },
@@ -47,6 +48,21 @@ async function snap(name) {
   assert.ok(await page.locator('dialog[open]').evaluateAll(nodes => nodes.every(d =>
     d.scrollWidth <= d.clientWidth + 1 && d.getBoundingClientRect().width <= innerWidth)), name)
 }
+async function checkList(names) {
+  await button('完成', modal).waitFor()
+  await modal.getByText('已配置 ' + names.length + ' 条').waitFor()
+  assert.equal(await field.count(), 0)
+  const rows = modal.locator('.key-record')
+  assert.equal(await rows.count(), names.length)
+  assert.equal(await button('添加密钥', modal).count(), names.length < 3 ? 1 : 0)
+  for (const name of names) {
+    const row = rows.filter({hasText:name})
+    assert.equal(await row.count(), 1)
+    assert.ok((await row.innerText()).includes('************'))
+    assert.ok(await button('更换 ' + name + ' 密钥', row).isVisible())
+    assert.ok(await button('删除 ' + name + ' 密钥', row).isVisible())
+  }
+}
 async function checkProvider(name) {
   await field.waitFor()
   assert.equal(await button(name, modal).getAttribute('aria-pressed'), 'true')
@@ -67,8 +83,12 @@ try {
   await button('API 密钥').waitFor()
   await snap('01-entry')
   await click('API 密钥')
+  await checkList([])
+  await snap('02-empty-list')
+  await click('添加密钥', modal)
   await checkProvider('OpenAI')
   assert.ok(await button('保存密钥', modal).isDisabled())
+  assert.equal(await field.getAttribute('placeholder'), '粘贴 OPENAI_API_KEY')
   await snap('02-keys')
   await field.fill(key)
   await click('MiniMax', modal)
@@ -80,29 +100,53 @@ try {
   await modal.locator('[role=alert]').waitFor()
   assert.equal(await field.inputValue(), '')
   await save(key)
-  await button('更换密钥', modal).waitFor()
-  await checkProvider('OpenAI')
+  await checkList(['OpenAI'])
   await snap('03-saved')
-  await save(other, '更换密钥')
-  await button('删除密钥', modal).waitFor()
-  await click('删除密钥', modal)
+  await click('添加密钥', modal)
+  await checkProvider('MiniMax')
+  assert.equal(await button('OpenAI', modal).count(), 0)
+  assert.ok(await button('Seedream', modal).isVisible())
+  await snap('03-add-next')
   await click('取消', modal)
+  await checkList(['OpenAI'])
+  await click('更换 OpenAI 密钥', modal)
+  await button('更换密钥', modal).waitFor()
+  assert.equal(await field.inputValue(), '')
+  assert.equal(await field.getAttribute('autocomplete'), 'off')
+  assert.equal(await field.getAttribute('placeholder'), '************')
+  assert.ok(await button('更换密钥', modal).isDisabled())
+  await snap('03-edit')
+  await save(other, '更换密钥')
+  await checkList(['OpenAI'])
+  await click('删除 OpenAI 密钥', modal)
+  await click('取消', modal)
+  await checkList(['OpenAI'])
   await click('完成', modal)
   await page.reload()
   await click('API 密钥')
-  await checkProvider('OpenAI')
-  await click('删除密钥', modal)
+  await checkList(['OpenAI'])
+  await click('更换 OpenAI 密钥', modal)
+  assert.equal(await field.inputValue(), '')
+  assert.equal(await field.getAttribute('placeholder'), '************')
+  await click('取消', modal)
+  await checkList(['OpenAI'])
+  await click('删除 OpenAI 密钥', modal)
   await snap('04-delete')
   await click('确认删除', modal)
-  await button('保存密钥', modal).waitFor()
+  await checkList([])
   await click('完成', modal)
   assert.equal(imageApi.status().openai, false)
 
   await page.setViewportSize(phone)
   await click('打开导航')
   await click('API 密钥')
+  await checkList([])
+  await snap('05-phone-list')
+  await click('添加密钥', modal)
   await checkProvider('OpenAI')
   await snap('05-phone')
+  await click('取消', modal)
+  await checkList([])
   await click('完成', modal)
   await page.setViewportSize(desktop)
   await click('新增品牌')
@@ -150,6 +194,27 @@ try {
     assert.equal(await ai.getByLabel('画面描述').inputValue(), prompt)
   }
   assert.deepEqual(imageApi.status(), {openai:true, minimax:true, seedream:true})
+  await page.goto(origin)
+  await click('API 密钥')
+  await checkList(['OpenAI', 'MiniMax', 'Seedream'])
+  await snap('09-all-platforms')
+  await click('完成', modal)
+
+  // A damaged workspace key must not be masked as usable, even with a fallback.
+  env.OPENAI_API_KEY = key
+  await writeFile(join(out, 'data', 'keys', 'openai.bin'), 'invalid')
+  await click('API 密钥')
+  await modal.getByText('已配置 2 条').waitFor()
+  const row = modal.locator('.key-record').filter({hasText:'OpenAI'})
+  assert.ok((await row.innerText()).includes('需重新配置'))
+  assert.equal(await row.locator('.key-mask').count(), 0)
+  assert.equal(await button('添加密钥', modal).count(), 0)
+  await click('删除 OpenAI 密钥', modal)
+  await click('确认删除', modal)
+  await modal.getByText('已配置 3 条').waitFor()
+  assert.equal(await row.locator('.key-mask').innerText(), '************')
+  assert.equal(await button('删除 OpenAI 密钥', row).count(), 0)
+  assert.ok(await button('更换 OpenAI 密钥', row).isVisible())
   const client = await page.evaluate(() => JSON.stringify([sessionStorage, localStorage, document.body.outerHTML]))
   for (const secret of [key, other, mini, ark]) assert.ok(!client.includes(secret))
   assert.deepEqual(errors, [])

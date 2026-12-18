@@ -12,13 +12,100 @@ dialog.api-keys-dialog {
   line-height: 1.65;
   color: #57675f;
 }
+.key-summary {
+  margin: 20px 0 12px;
+  min-height: 36px;
+}
+.key-summary .btn {
+  height: 36px;
+  padding: 0 13px;
+  gap: 5px;
+}
+.key-records {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.key-record {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 12px;
+  align-items: start;
+  padding: 16px;
+}
+.key-record + .key-record {
+  border-top: 1px solid var(--line);
+}
+.key-icon {
+  display: grid;
+  place-items: center;
+  width: 35px;
+  height: 35px;
+  color: var(--green);
+  background: var(--light);
+  border-radius: 10px;
+}
+.key-details .row {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.key-details small,
+.key-empty span {
+  font-size: 12px;
+  color: #57675f;
+}
+.key-origin {
+  padding: 2px 7px;
+  color: #526059;
+  background: var(--nav);
+  border-radius: 5px;
+  font-size: 11px;
+}
+.key-mask,
+.key-unavailable {
+  display: block;
+  margin: 8px 0 3px;
+}
+.key-mask {
+  font: 600 15px/1 monospace;
+  letter-spacing: 2px;
+}
+.key-unavailable {
+  color: #ad4230;
+  font-size: 13px;
+}
+.key-tools {
+  align-self: center;
+  gap: 5px;
+}
+.key-tools .link {
+  min-height: 36px;
+  white-space: nowrap;
+}
+.key-empty {
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+  padding: 26px 14px;
+  border-radius: 12px;
+  background: var(--nav);
+  text-align: center;
+}
+.key-empty svg {
+  color: var(--green);
+  margin-bottom: 4px;
+}
 .key-platforms {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
   gap: 9px;
   margin: 20px 0;
 }
 .key-provider {
+  font-weight: 600;
   padding: 12px 8px;
   border-radius: 10px;
   border: 1px solid var(--line);
@@ -31,29 +118,8 @@ dialog.api-keys-dialog {
   background: var(--light);
   color: var(--green);
 }
-.key-provider span {
-  display: flex;
-  gap: 5px;
-  justify-content: center;
-  align-items: center;
-  font-size: 12px;
-  margin-top: 4px;
-  color: #67756e;
-}
-.key-provider span::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  background: #b2bcb8;
-  border-radius: 50%;
-}
-.key-provider .key-ready {
-  color: var(--green);
-}
-.key-provider .key-ready::before {
-  background: #278858;
-}
 .key-heading {
+  margin-top: 20px;
   margin-bottom: 8px;
   flex-wrap: wrap;
 }
@@ -78,6 +144,12 @@ dialog.api-keys-dialog {
   height: 44px;
   padding-left: 38px;
 }
+.key-field input[data-configured='true']::placeholder {
+  color: var(--ink);
+  letter-spacing: 2px;
+  font: 600 16px monospace;
+  opacity: 1;
+}
 .api-keys-dialog .key-storage {
   margin-top: 15px;
   padding: 11px 13px;
@@ -99,6 +171,9 @@ dialog.api-keys-dialog {
 .key-remove p {
   margin-top: 7px;
 }
+.key-remove {
+  margin-top: 20px;
+}
 .api-keys-dialog .key-success {
   color: var(--green);
 }
@@ -116,6 +191,14 @@ dialog.api-keys-dialog {
   border-color: #942c1c;
 }
 @media (max-width: 420px) {
+  .key-record {
+    grid-template-columns: 1fr auto;
+    gap: 6px;
+    padding: 13px;
+  }
+  .key-icon {
+    display: none;
+  }
   .key-platforms {
     gap: 6px;
   }

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { LockKeyhole, Trash2 } from 'lucide-react'
+import { KeyRound, LockKeyhole, Plus, Trash2 } from 'lucide-react'
 import { imageProviders, type ApiProvider } from './lib'
 import { Modal, ModalTitle } from './ui'
 import './api-keys.css'
 
 const platforms = ['openai', 'minimax', 'seedream'] as const
+const mask = '************'
 const names = { openai: 'OpenAI', minimax: 'MiniMax', seedream: 'Seedream' }
 const usage = {
   openai: '品牌分析、图文生成和配文',
@@ -13,6 +14,10 @@ const usage = {
 }
 type KeyInfo = { source: 'none' | 'external' | 'workspace'; fallback: boolean; unavailable?: boolean }
 type KeyState = Record<ApiProvider, KeyInfo>
+
+function hasKey(info?: KeyInfo) {
+  return !!info && info.source !== 'none' && !info.unavailable
+}
 
 // Never show arbitrary server text, even if a proxy echoes the request body.
 class KeyRequestError extends Error {}
@@ -48,12 +53,68 @@ async function keysRequest(provider?: ApiProvider, body?: { key: string } | Reco
 const problem = (e: unknown) => e instanceof KeyRequestError
   ? e.message : '未能确认密钥状态，请检查工作台连接后重新检测。'
 
+function KeyList({ data, edit, remove }: {
+  data: KeyState
+  edit: (provider: ApiProvider) => void
+  remove: (provider: ApiProvider) => void
+}) {
+  const records = platforms.filter(id => data[id].source !== 'none')
+  const missing = platforms.find(id => data[id].source === 'none')
+  const count = records.filter(id => hasKey(data[id])).length
+  return (
+    <>
+      <div className="key-summary row between">
+        <b>已配置 {count} 条</b>
+        {missing && <button className="btn primary" onClick={() => edit(missing)}>
+          <Plus size={16} />添加密钥
+        </button>}
+      </div>
+      {records.length ? (
+        <ul className="key-records" aria-label="密钥列表">
+          {records.map(id => {
+            const item = data[id]
+            const local = item.source === 'workspace'
+            return (
+              <li key={id} className="key-record">
+                <span className="key-icon"><KeyRound size={18} /></span>
+                <div className="key-details">
+                  <div className="row">
+                    <b>{names[id]}</b>
+                    <span className="key-origin">{local ? '工作台保存' : '本机配置'}</span>
+                  </div>
+                  {hasKey(item)
+                    ? <span className="key-mask" aria-label="密钥已隐藏">{mask}</span>
+                    : <span className="key-unavailable">需重新配置</span>}
+                  <small>{usage[id]}</small>
+                </div>
+                <div className="row key-tools">
+                  <button className="link" aria-label={'更换 ' + names[id] + ' 密钥'}
+                    onClick={() => edit(id)}>更换</button>
+                  {local && <button className="icon key-delete" aria-label={'删除 ' + names[id] + ' 密钥'}
+                    title="删除密钥" onClick={() => remove(id)}><Trash2 size={16} /></button>}
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      ) : (
+        <div className="key-empty">
+          <KeyRound size={24} />
+          <b>还没有添加密钥</b>
+          <span>添加 OpenAI 密钥后，即可分析品牌、生成图文和写配文。</span>
+        </div>
+      )}
+    </>
+  )
+}
+
 export function ApiKeys({ initial, fromTask, close }: {
   initial: ApiProvider
   fromTask: boolean
   close: () => void
 }) {
   const [provider, select] = useState(initial)
+  const [editing, setEditing] = useState(fromTask)
   const [data, update] = useState<KeyState>()
   const [revision, retry] = useState(0)
   const [busy, wait] = useState(false)
@@ -66,6 +127,7 @@ export function ApiKeys({ initial, fromTask, close }: {
   const saved = current?.source === 'workspace'
   const configured = current && current.source !== 'none'
   const name = names[provider]
+  const choices = fromTask ? [initial] : platforms.filter(id => data?.[id].source === 'none')
 
   useEffect(() => {
     let active = true
@@ -83,9 +145,20 @@ export function ApiKeys({ initial, fromTask, close }: {
   }
   function dismiss() {
     if (busy) return
-    if (confirming) return confirm(false)
     resetInput()
+    if (confirming) return confirm(false)
     close()
+  }
+  function openRecord(id: ApiProvider, removing = false) {
+    resetInput()
+    select(id)
+    setEditing(!removing)
+    confirm(removing)
+  }
+  function cancelEdit() {
+    resetInput()
+    if (fromTask) close()
+    else setEditing(false)
   }
   async function change(removing: boolean) {
     if (busy || !current || (removing && (!saved || !confirming))) return
@@ -97,7 +170,8 @@ export function ApiKeys({ initial, fromTask, close }: {
       const next = await keysRequest(provider, removing ? {} : { key: key! })
       update(next)
       confirm(false)
-      if (fromTask && provider === initial) return close()
+      if (fromTask) return close()
+      setEditing(false)
       notify(removing
         ? next[provider].source === 'external' ? '已删除工作台密钥，恢复使用本机原有配置。' : '已删除 ' + name + ' 密钥。'
         : '已保存 ' + name + ' 密钥。')
@@ -109,28 +183,9 @@ export function ApiKeys({ initial, fromTask, close }: {
   }
   return (
     <Modal cls="api-keys-dialog" close={dismiss}>
-      <ModalTitle title="API 密钥" close={dismiss} disabled={busy} />
-      <p className="key-intro">本机所有品牌共用。仅在可信电脑上配置密钥。</p>
-      <div className="key-platforms" role="group" aria-label="密钥平台">
-        {platforms.map(id => {
-          const info = data?.[id]
-          const available = info && info.source !== 'none' && !info.unavailable
-          return (
-            <button key={id} className="key-provider" aria-label={names[id]} aria-pressed={provider === id}
-              aria-describedby={'key-status-' + id} disabled={busy || confirming}
-              onClick={() => {
-                if (provider === id) return
-                if (data) resetInput()
-                select(id)
-              }}>
-              <b>{names[id]}</b>
-              <span id={'key-status-' + id} className={available ? 'key-ready' : ''}>
-                {!info ? '—' : info.unavailable ? '需重新配置' : available ? '已配置' : '未配置'}
-              </span>
-            </button>
-          )
-        })}
-      </div>
+      <ModalTitle title={!editing || confirming || !current ? 'API 密钥'
+        : configured ? '更换密钥' : '添加密钥'} close={dismiss} disabled={busy} />
+      <p className="key-intro">所有品牌共用密钥。请在可信电脑上配置。</p>
       {!current && !error && <p role="status">正在检测本机配置…</p>}
       {current && (confirming ? (
         <section className="key-remove">
@@ -139,8 +194,20 @@ export function ApiKeys({ initial, fromTask, close }: {
             ? '删除后，所有品牌将恢复使用本机原有的 ' + name + ' 密钥。'
             : '删除后，所有品牌都需要重新配置密钥才能使用 ' + name + '。'}</p>
         </section>
+      ) : !editing && data ? (
+        <KeyList data={data} edit={id => openRecord(id)} remove={id => openRecord(id, true)} />
       ) : (
         <>
+          {!configured && (
+            <div className="key-platforms" role="group" aria-label="密钥平台">
+              {choices.map(id => (
+                <button key={id} className="key-provider" aria-label={names[id]} aria-pressed={provider === id}
+                  disabled={busy} onClick={() => { if (provider !== id) openRecord(id) }}>
+                  {names[id]}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="key-heading row between">
             <label htmlFor="provider-key">{name} 密钥</label>
             <span>{usage[provider]}</span>
@@ -148,8 +215,9 @@ export function ApiKeys({ initial, fromTask, close }: {
           <div className="key-field">
             <LockKeyhole size={16} />
             <input ref={field} id="provider-key" type="password" aria-label="API 密钥"
+              aria-describedby={configured ? 'key-source' : undefined} data-configured={hasKey(current)}
               autoComplete="off" spellCheck={false} autoCapitalize="none" disabled={busy}
-              placeholder={configured ? '粘贴新密钥以更换' : '粘贴 ' + imageProviders[provider].key}
+              placeholder={hasKey(current) ? mask : '粘贴 ' + imageProviders[provider].key}
               onInput={e => {
                 setFilled(!!e.currentTarget.value.trim())
                 notify('')
@@ -163,10 +231,10 @@ export function ApiKeys({ initial, fromTask, close }: {
               }} />
           </div>
           {configured && (
-            <p className="key-source">
+            <p className="key-source" id="key-source">
               {current.unavailable ? '保存的密钥已无法读取，请更换或删除。'
-                : saved ? '正在使用工作台保存的密钥。'
-                  : '正在使用本机已有配置。保存新密钥后，工作台会优先使用新密钥。'}
+                : saved ? '正在使用工作台保存的密钥。粘贴新密钥即可更换。'
+                  : '正在使用本机已有配置。粘贴并保存新密钥后，将优先使用新密钥。'}
               {saved && current.fallback && '删除后将恢复本机原有配置。'}
             </p>
           )}
@@ -185,19 +253,21 @@ export function ApiKeys({ initial, fromTask, close }: {
               {busy ? '正在删除…' : '确认删除'}
             </button>
           </>
-        ) : (
+        ) : editing && current ? (
           <>
-            {saved && (
+            {fromTask && saved && (
               <button className="key-delete row" disabled={busy} onClick={() => { resetInput(); confirm(true) }}>
                 <Trash2 size={15} />删除密钥
               </button>
             )}
+            <button className="btn" disabled={busy} onClick={cancelEdit}>取消</button>
+            <button className="btn primary" disabled={busy || !filled} onClick={() => void change(false)}>
+              {busy ? '正在保存…' : configured ? '更换密钥' : '保存密钥'}
+            </button>
+          </>
+        ) : (
+          <>
             <button className="btn" disabled={busy} onClick={dismiss}>完成</button>
-            {current && (
-              <button className="btn primary" disabled={busy || !filled} onClick={() => void change(false)}>
-                {busy ? '正在保存…' : configured ? '更换密钥' : '保存密钥'}
-              </button>
-            )}
             {!current && error && <button className="btn" onClick={() => { fail(''); retry(n => n + 1) }}>重新检测</button>}
           </>
         )}
