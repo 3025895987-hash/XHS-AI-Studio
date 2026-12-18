@@ -22,6 +22,9 @@ page.setDefaultTimeout(15000)
 const errors = []
 const calls = []
 const copyCalls = []
+const apiCalls = []
+const configured = { minimax: false, seedream: false, openai: false }
+let codexAvailable = true
 const generatedNote = {
   noteTitle: '周末双打，谁来接下一球？',
   caption:
@@ -52,6 +55,13 @@ globalThis.fetch = blocked
 const { createStudio } = await import('../server/index.mjs')
 const { app, db } = createStudio({
   dataDir: join(out, 'data'),
+  imageApi: {
+    status: () => ({ ...configured }),
+    async generate(input) {
+      apiCalls.push(input)
+      return mockOutput
+    },
+  },
   async collectBrand({ url }) {
     if (++importCount === 1) throw new StudioError('小红书连接中断，请检查网络和浏览器后重试')
     return {
@@ -66,7 +76,7 @@ const { app, db } = createStudio({
     }
   },
   codex: {
-    status: async () => ({ codex: true, message: '' }),
+    status: async () => ({ codex: codexAvailable, message: codexAvailable ? '' : '请登录 Codex' }),
     async generate(input, progress) {
       calls.push(input)
       progress('Codex 正在生成底图')
@@ -370,9 +380,13 @@ try {
   await click('撤销')
   await click('AI 生成图文')
   await find('.ai-submit button:enabled').waitFor()
+  const provider = field('生图方式')
+  assert.equal(await provider.inputValue(), 'codex')
+  assert.deepEqual(await provider.locator('option').evaluateAll(items => items.map(item => item.value)),
+    ['codex', 'minimax', 'seedream', 'openai'])
   assert.doesNotMatch(
     await find('.ai-dialog').innerText(),
-    /Codex|GPT Image|自动应用品牌规范|插入构图参考|MiniMax|Seedream|团队共享|体验码/,
+    /自动应用品牌规范|插入构图参考|团队共享|体验码/,
   )
   assert.equal(await find('.brief-dialog + .ai-refs').count(), 1)
   assert.equal(await find('.image-status').isVisible(), false)
@@ -394,6 +408,21 @@ try {
   await click('完整初稿')
   assert.equal(await field('画面描述').inputValue(), '周末双打体验课')
   await snap('02-blank-ai')
+  for (const [name, key] of Object.entries({minimax:'MINIMAX_API_KEY', seedream:'ARK_API_KEY', openai:'OPENAI_API_KEY'})) {
+    await provider.selectOption(name)
+    await button('重新检测').waitFor()
+    assert.ok((await find('.image-status').innerText()).includes(key))
+    assert.equal(await button('生成并应用').count(), 0)
+    assert.equal(await button('完整初稿').count(), 0)
+  }
+  await snap('02-key-required')
+  configured.openai = true
+  await click('重新检测')
+  await find('.ai-submit button.primary:enabled').waitFor()
+  assert.equal(await provider.inputValue(), 'openai')
+  assert.equal(apiCalls.length, 0)
+  await provider.selectOption('codex')
+  assert.equal(await button('完整初稿').getAttribute('aria-pressed'), 'true')
   const prompt = '周末双打体验课，参考图 1 的排版、图 2 的构图和图 3 的人物配色。左上留白。'
   await field('画面描述').fill(prompt)
   const upload = find('.ai-refs input[type=file][multiple]')
@@ -415,6 +444,12 @@ try {
   await click('后移')
   await click('后移')
   const three = [poster, court, pair]
+  assert.deepEqual(await ids(thumbs), three)
+  await provider.selectOption('openai')
+  await find('.ai-end [role=alert]').filter({ hasText: '最多 1 张' }).waitFor()
+  assert.ok(await button('生成并应用').isDisabled())
+  assert.deepEqual(await ids(thumbs), three)
+  await provider.selectOption('codex')
   assert.deepEqual(await ids(thumbs), three)
   assert.equal(await field('参考要求').inputValue(), notes[2])
   assert.equal(await button('配色').getAttribute('aria-pressed'), 'true')
@@ -951,9 +986,55 @@ try {
   assert.deepEqual(await ids(find('.paper')), [previousImage])
   assert.deepEqual(await ids(find('.sources .source-grid')), [newImage])
   await snap('27-saved-image')
+
+  // A direct image request works without a Codex session. Text and the existing layout stay local.
+  codexAvailable = false
+  configured.minimax = true
+  assert.equal(apiCalls.length, 0)
+  await click('标题与配文')
+  await editNote(editedNote)
+  await click('画面')
+  await field('主标题').fill('周末双打')
+  await snap('28-image-entry')
+  await click('AI 生成图文')
+  await button('重新检测').waitFor()
+  await provider.selectOption('minimax')
+  const apiBrief = '傍晚的室外网球场，两位搭档在网前击掌，左上方留白。'
+  await field('画面描述').fill(apiBrief)
+  await click('当前底图')
+  await describe(0, ['光影'], '傍晚的自然光')
+  assert.match(await find('.image-status').innerText(), /参考图.*MiniMax.*计费/)
+  assert.match(await find('.ai-outcome').innerText(), /保留画面文字和笔记文案/)
+  await snap('28-api-ready')
+  await page.setViewportSize(phone)
+  await snap('28-api-mobile')
+  await page.setViewportSize(laptop)
+  await click('生成并替换')
+  await find('.ai-dialog').waitFor({ state: 'hidden' })
+  assert.equal(apiCalls.length, 1)
+  assert.equal(apiCalls[0].provider, 'minimax')
+  assert.equal(apiCalls[0].prompt, apiBrief)
+  assert.equal(apiCalls[0].references.length, 1)
+  assert.equal(apiCalls[0].references[0].instruction, '光影：傍晚的自然光')
+  assert.equal(calls.length, 4)
+  const apiAsset = (await library()).assets.find(a => a.generation?.provider === 'minimax')
+  assert.deepEqual(await ids(find('.paper')), [apiAsset.id])
+  await find('.record-item').filter({hasText:'MiniMax H3 Image'}).first().waitFor()
+  assert.equal(await field('主标题').inputValue(), '周末双打')
+  await click('标题与配文')
+  assert.deepEqual(await readNote(), editedNote)
+  assert.doesNotMatch(await find('.editor').innerText(), /未生成新的笔记文案/)
+  await click('AI 生成图文')
+  await provider.selectOption('codex')
+  await click('复用生图设置')
+  assert.equal(await provider.inputValue(), 'minimax')
+  assert.deepEqual(await ids(thumbs), [previousImage])
+  assert.equal(await field('画面描述').inputValue(), apiBrief)
+  assert.equal(apiCalls.length, 1)
+  await snap('28-api-reuse')
   assert.deepEqual(errors, [])
   console.log(
-    'Passed: clean previews, version switching, generation archive, prompt editing and recovery, references, image and note generation, undo, edits, leave, reload, custom canvas, PNG and PSD layers. Simulated generation only.',
+    'Passed: clean previews, version switching, generation archive, prompt editing and recovery, references, image and note generation, provider selection, API-only backgrounds, undo, edits, leave, reload, custom canvas, PNG and PSD layers. Simulated generation only.',
   )
 } catch (error) {
   console.error(errors, await find('dialog[open]').allInnerTexts())

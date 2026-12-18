@@ -4,7 +4,6 @@ import { type Account, type Ctx, type Pic, accountLibrary, matchesPic } from './
 import { Choice, Modal, ModalTitle, Upload } from './ui'
 import './references.css'
 
-const limit = 9
 const uses = ['排版', '构图', '人物', '配色', '光影']
 const categories = {
   all: '全部素材',
@@ -21,12 +20,14 @@ function Gallery({
   ctx,
   account,
   chosen,
+  limit,
   add,
   close,
 }: {
   ctx: Ctx
   account: Account
   chosen: Reference[]
+  limit: number
   add: (pics: Pic[]) => void
   close: () => void
 }) {
@@ -103,7 +104,7 @@ function Gallery({
         )}
       </div>
       <div className="row between gallery-end">
-        <span>{total === limit ? '已选满 9 张' : '已选 ' + total + ' / 9 张'}</span>
+        <span>{total === limit ? '已选满 ' + limit + ' 张' : '已选 ' + total + ' / ' + limit + ' 张'}</span>
         <button
           className="btn primary"
           disabled={!selected.length}
@@ -124,6 +125,7 @@ export function References({
   account,
   current,
   items,
+  limit,
   change,
   busy,
   uploading,
@@ -135,6 +137,7 @@ export function References({
   account: Account
   current?: Pic
   items: Reference[]
+  limit: number
   change: (items: Reference[]) => void
   busy: boolean
   uploading: boolean
@@ -150,7 +153,8 @@ export function References({
   const at = Math.min(selected, items.length - 1)
   const item = items[at]
   const pic = item && ctx.pics.get(item.id)
-  const left = limit - items.length
+  const left = Math.max(0, limit - items.length)
+  const limitHint = '参考图最多 ' + limit + ' 张，还能添加 ' + left + ' 张。'
   const included = items.some((r) => r.id === current?.id)
   useEffect(() => {
     const bar = strip.current
@@ -162,7 +166,7 @@ export function References({
   }, [at, items.length])
   function add(pics: Pic[]) {
     if (!pics.length) return
-    if (pics.length > left) return fail('参考图最多 9 张，还能添加 ' + left + ' 张。')
+    if (pics.length > left) return fail(limitHint)
     const next = items.slice()
     for (const p of pics) {
       if (!next.some((r) => r.id === p.id)) next.push({ id: p.id, roles: [], note: '' })
@@ -173,7 +177,7 @@ export function References({
   }
   async function upload(files: File[]) {
     if (busy || !files.length) return
-    if (files.length > left) return fail('参考图最多 9 张，还能添加 ' + left + ' 张。')
+    if (files.length > left) return fail(limitHint)
     if (files.some((f) => f.size > 20 * 1024 * 1024)) return fail('单张图片不能超过 20 MB。')
     if (
       files.some(
@@ -248,7 +252,7 @@ export function References({
       <div className="row between refs-top">
         <div className="row">
           <h3>参考图</h3>
-          <span className="ref-count">{items.length} / 9</span>
+          <span className="ref-count">{items.length} / {limit}</span>
           {!!items.length && (
             <button
               className="ref-clear"
@@ -283,15 +287,18 @@ export function References({
           </button>
           <Upload
             label={uploading ? '上传中…' : '上传图片'}
+            multi={limit > 1}
             disabled={busy || !left}
             onPick={upload}
           />
         </div>
       </div>
-      {gallery && <Gallery ctx={ctx} account={account} chosen={items} close={() => browse(false)} add={add} />}
+      {gallery && <Gallery ctx={ctx} account={account} chosen={items} limit={limit} close={() => browse(false)} add={add} />}
       {!item && (
         <p className="ref-empty">
-          可上传或拖入图片。比如图 1 参考排版，图 2 参考构图，图 3 参考人物和配色。
+          {limit === 1
+            ? '可上传或拖入一张图片，指定要参考的构图、配色或光影。'
+            : '可上传或拖入图片。比如图 1 参考排版，图 2 参考构图，图 3 参考人物和配色。'}
         </p>
       )}
       {item && pic && (

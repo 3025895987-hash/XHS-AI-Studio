@@ -36,9 +36,11 @@ import {
   type TextBlock,
   type Poster,
   type Ctx,
+  type ImageProvider,
   accountLibrary,
   download,
   err,
+  imageProviders,
   initialSlide,
   matchesPic,
   names,
@@ -51,7 +53,7 @@ import { CanvasSize } from './CanvasSize'
 import { PromptField, PromptPanel, type PromptProps } from './PromptField'
 import './editor.css'
 import { References, type Reference } from './References'
-import { type Connection, pendingJob, readGeneration, submitImage, versionName, waitForImage } from './generation'
+import { type Connection, imageSource, pendingJob, readGeneration, submitImage, versionName, waitForImage } from './generation'
 import { GenerationList, type Shelf, type Preview } from './GenerationList'
 
 const ratioList = Object.fromEntries(ratios.map((v) => [v, v]))
@@ -389,13 +391,24 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
   const references = byBrand[referenceKey] ?? []
   const setReferences = (items: Reference[], key = referenceKey) =>
     setByBrand(prev => ({ ...prev, [key]: items }))
-  const [connection, setConnection] = useState<Connection | null>(null)
+  const [provider, setProvider] = useState<ImageProvider>('codex')
+  const [connection, setConnection] = useState<Connection | 'offline' | null>(null)
   const [checks, recheck] = useState(0)
   const [stage, setStage] = useState('')
   const [started, setStarted] = useState(0)
   const [interrupted, setInterrupted] = useState<string | null>(null)
   const generating = loading === 'generate'
   const locked = !!loading || !!interrupted
+  const apiProvider = provider === 'codex' ? undefined : imageProviders[provider]
+  const referenceLimit = imageProviders[provider].limit
+  const overLimit = references.length > referenceLimit
+  const ready = !!connection && connection !== 'offline' && connection[provider] === true
+  const canGenerate = ready && !!prompt.trim() && !overLimit
+  function checkConnection() {
+    fail('')
+    setConnection(null)
+    recheck((value) => value + 1)
+  }
   useEffect(() => {
     if (modal !== 'ai') return
     let active = true
@@ -404,7 +417,7 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
         if (active) setConnection(value)
       })
       .catch(() => {
-        if (active) setConnection({ codex: false, message: '未能连接工作台，请检查后重新检测。' })
+        if (active) setConnection('offline')
       })
     return () => {
       active = false
@@ -439,8 +452,8 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
     ? work.pages.flatMap((p, i) =>
         !p.imageId && !p.logoId && !p.brand.trim() && !hasArtworkText(p) ? [i + 1] : [])
     : []
-  const layoutMode = mode ?? (hasText || /(?:仅|只要|只做|只生成)(?:一张)?(?:无字)?底图|(?:不加|不要|不含|不带|无需)(?:任何)?文字|无字(?:版|底图|海报)/.test(prompt)
-    ? 'background' : 'poster')
+  const preserveText = hasText || /(?:仅|只要|只做|只生成)(?:一张)?(?:无字)?底图|(?:不加|不要|不含|不带|无需)(?:任何)?文字|无字(?:版|底图|海报)/.test(prompt)
+  const layoutMode = apiProvider ? 'background' : mode ?? (preserveText ? 'background' : 'poster')
   const imageIds = work.pages.map((p) => p.imageId).filter(Boolean)
   const brief: PromptProps = {
     text: prompt,
@@ -541,7 +554,8 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
   }
   function useReference(pic: Pic) {
     if (!references.some(r => r.id === pic.id)) {
-      if (references.length >= 9) return ctx.notify('最多选择 9 张参考图')
+      if (references.length >= referenceLimit)
+        return ctx.notify(imageProviders[provider].label + ' 最多选择 ' + referenceLimit + ' 张参考图')
       setReferences([...references, { id: pic.id, roles: [], note: '' }])
     }
     inspect()
@@ -682,18 +696,19 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
     }
   }
   async function generate() {
-    if (loading || (!interrupted && (!connection?.codex || !prompt.trim()))) return
+    if (loading || (!interrupted && !canGenerate)) return
     wait('generate')
     fail('')
     setStage(interrupted ? '正在重新获取进度…' : '正在提交…')
     if (!interrupted) setStarted(Date.now())
     let id = interrupted
     try {
-      id ??= await submitImage(work, at, references, layoutMode)
+      id ??= await submitImage(work, at, references, layoutMode, provider)
       setStage('正在获取生图进度…')
       const { asset, copy, poster, record } = await waitForImage(id, setStage)
       setInterrupted(null)
       const missingLayout = layoutMode === 'poster' && !poster
+      const missingCopy = !apiProvider && !copy
       ctx.set({
         assets: [asset, ...ctx.db.assets.filter((item) => item.id !== asset.id)],
         ...(record && { generations: [record, ...ctx.db.generations.filter(r => r.id !== record.id)] }),
@@ -707,15 +722,15 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
       if (record && (!copy || !hasCopy || (copy.noteTitle === work.noteTitle && copy.caption === work.caption)))
         markArchived(updated)
       setShelf('page')
-      setCopyMissing(!copy)
-      openTab('text')
+      setCopyMissing(missingCopy)
+      openTab(apiProvider ? 'art' : 'text')
       if (copy && hasCopy) {
         setLayoutNotice(missingLayout ? '底图已更新，未生成新的画面排版。' : '')
         suggest(copy)
         show('suggestion')
       } else {
         show('')
-        const missing = [missingLayout && '画面排版', !copy && '笔记文案'].filter(Boolean)
+        const missing = [missingLayout && '画面排版', missingCopy && '笔记文案'].filter(Boolean)
         if (missing.length) {
           ctx.notify('底图已应用，未生成新的' + missing.join('和'))
         } else {
@@ -724,6 +739,10 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
       }
     } catch (e) {
       setInterrupted(id && pendingJob() === id ? id : null)
+      if (!id && apiProvider && e instanceof Error && 'status' in e && e.status === 503) {
+        // The key may have been removed since the dialog opened. Refresh status only.
+        return checkConnection()
+      }
       fail(e instanceof TypeError ? '未收到提交结果，请先到素材库确认是否已生成。' : err(e))
     } finally {
       wait('')
@@ -1030,6 +1049,7 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
               {preview.pic.generation && <><h4>创作提示词</h4><p>{preview.pic.generation.prompt}</p></>}
               {(hasText || s.logoId || s.brand) && <p className="hint">更换底图会保留当前页的文字和标识。</p>}
             </>}
+            {imageSource(preview.pic) && <><h4>生图方式</h4><p>{imageSource(preview.pic)}</p></>}
           </div> : <>
           <div className="ed-tabs">
             <button aria-pressed={tab === 'art'} onClick={() => openTab('art')}>
@@ -1493,14 +1513,19 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
                     {'　·　'}{s.ratio}{' '}
                     {canvasHeight === canvasWidth ? '方形' : canvasHeight > canvasWidth ? '竖版' : '横版'}
                   </span>
-                  <div className="tabs row">
+                  {apiProvider ? <span className="ai-background">3:4 底图</span> : <div className="tabs row">
                     <button disabled={locked} aria-pressed={layoutMode === 'poster'}
                       onClick={() => setMode('poster')}>{hasText ? '重新排版' : '完整初稿'}</button>
                     <button disabled={locked} aria-pressed={layoutMode === 'background'}
                       onClick={() => setMode('background')}>{hasText ? '保留画面文字' : '无字底图'}</button>
-                  </div>
+                  </div>}
                 </div>
-                {(brand.imported || count > 1) && (
+                {apiProvider ? (
+                  <p className="ai-outcome">
+                    {count > 1 ? '仅生成第 ' + (at + 1) + ' 页底图' : '仅生成底图'}，保留画面文字和笔记文案。
+                    {canvasWidth * 4 !== canvasHeight * 3 && '底图将按画布比例裁切。'}
+                  </p>
+                ) : (brand.imported || count > 1) && (
                   <p className="ai-outcome">
                     {count > 1 && '本次只生成第 ' + (at + 1) + ' 页画面。'}
                     {brand.imported && (layoutMode === 'poster'
@@ -1509,7 +1534,8 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
                     {brand.imported && (hasCopy ? '新标题和配文可预览后再替换。' : '同时撰写笔记标题和配文。')}
                   </p>
                 )}
-                <PromptField value={brief} place="dialog" />
+                <PromptField value={brief} place="dialog"
+                  placeholder={apiProvider ? '描述底图的主体、构图、配色和氛围…' : undefined} />
                 {current?.generation && scope.includes(current) && (
                   <button
                     className="link ai-reuse"
@@ -1518,6 +1544,9 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
                       const settings = current.generation!
                       if (settings.references.some((r) => !ctx.pics.has(r.id))) {
                         return fail('部分参考图已不可用，请重新选择。')
+                      }
+                      if (settings.provider && Object.hasOwn(imageProviders, settings.provider)) {
+                        setProvider(settings.provider)
                       }
                       brief.onChange(settings.prompt)
                       setReferences(settings.references)
@@ -1532,6 +1561,7 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
                   current={current}
                   account={work.account}
                   items={references}
+                  limit={referenceLimit}
                   change={setReferences}
                   busy={locked}
                   uploading={loading === 'references'}
@@ -1541,8 +1571,24 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
                 />
               </div>
               <div className="ai-end">
-                {problem && <p role="alert">{problem}</p>}
+                {overLimit ? (
+                  <p role="alert">
+                    {imageProviders[provider].label} 参考图最多 {referenceLimit} 张，请移除多余图片或切换生图方式。
+                  </p>
+                ) : problem && <p role="alert">{problem}</p>}
                 <div className="ai-submit">
+                  <label className="ai-provider row">
+                    生图方式
+                    <select aria-label="生图方式" value={provider} disabled={locked}
+                      onChange={(e) => {
+                        setProvider(e.target.value as ImageProvider)
+                        fail('')
+                      }}>
+                      {Object.entries(imageProviders).map(([id, { label }]) => (
+                        <option key={id} value={id}>{label}</option>
+                      ))}
+                    </select>
+                  </label>
                   <div className="image-status hint">
                     {generating ? (
                       <div className="row ai-progress">
@@ -1553,19 +1599,23 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
                       '可重新查询这次生成的结果。'
                     ) : !connection ? (
                       <span role="status">正在连接…</span>
-                    ) : !connection.codex ? (
+                    ) : connection === 'offline' ? (
+                      <span role="status">未能连接工作台，请检查后重新检测。</span>
+                    ) : apiProvider ? (
+                      <span role="status">
+                        {ready
+                          ? '提示词' + (references.length ? '和参考图' : '') + '将发送给 ' + apiProvider.service + '，可能计费。'
+                          : '请先在本机配置 ' + apiProvider.key + '。'}
+                      </span>
+                    ) : !ready ? (
                       <span role="status">{connection.message || '请登录 Codex 后重新检测。'}</span>
                     ) : null}
                   </div>
-                  {connection && !connection.codex && !generating && !interrupted ? (
+                  {connection && !ready && !generating && !interrupted ? (
                     <button
                       className="btn full"
                       disabled={!!loading}
-                      onClick={() => {
-                        fail('')
-                        setConnection(null)
-                        recheck((value) => value + 1)
-                      }}
+                      onClick={checkConnection}
                     >
                       重新检测
                     </button>
@@ -1573,9 +1623,7 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
                     <button
                       className="btn primary full"
                       onClick={generate}
-                      disabled={
-                        !!loading || (!interrupted && (!prompt.trim() || !connection?.codex))
-                      }
+                      disabled={!!loading || (!interrupted && !canGenerate)}
                     >
                       {generating ? (
                         <LoaderCircle size={16} className="ai-spin" />

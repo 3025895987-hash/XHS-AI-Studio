@@ -29,6 +29,14 @@
 .ai-options .tabs {
   margin-bottom: 0;
 }
+.ai-background {
+  padding: 6px 12px;
+  border-radius: 16px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--green);
+  background: var(--light);
+}
 .ai-submit .image-status:empty {
   display: none;
 }
@@ -278,9 +286,27 @@
   gap: 14px;
 }
 .ai-submit .image-status {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
   line-height: 1.7;
   font-size: 13px;
   color: #58675f;
+}
+.ai-provider {
+  flex-shrink: 0;
+  color: #58675f;
+  font-size: 13px;
+}
+.ai-provider select {
+  height: 38px;
+  padding: 0 8px;
+  font-weight: 550;
+  color: var(--ink);
+  cursor: pointer;
+}
+.ai-provider select:disabled {
+  cursor: default;
 }
 .ai-progress {
   gap: 12px;
@@ -444,6 +470,9 @@
     flex-direction: column;
     align-items: stretch;
     gap: 10px;
+  }
+  .ai-provider select {
+    flex: 1;
   }
   .ai-submit .btn.full {
     width: 100%;

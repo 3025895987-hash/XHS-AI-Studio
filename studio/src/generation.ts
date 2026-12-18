@@ -1,7 +1,10 @@
-import { request, initialSlide, type Library, type Project, type Generation, type GeneratedDraft, type Pic, type Slide, type Poster, type NoteCopy } from './lib'
+import {
+  imageProviders, initialSlide, request, type Generation, type GeneratedDraft, type ImageProvider,
+  type Library, type NoteCopy, type Pic, type Poster, type Project, type Slide,
+} from './lib'
 import type { Reference } from './References'
 
-export type Connection = { codex: boolean; message: string }
+export type Connection = Record<ImageProvider, boolean> & { message: string }
 type Job = {
   id: string
   status: 'running' | 'done' | 'failed'
@@ -80,6 +83,11 @@ export function withLegacyGenerations(data: Library) {
 
 export const versionName = (record: Generation) => record.legacy?.source ?? '第 ' + record.version + ' 版'
 
+export function imageSource(pic?: Pic) {
+  const provider = pic?.generation?.provider
+  return provider && imageProviders[provider]?.label
+}
+
 export async function readGeneration(data: Library, id: string): Promise<GeneratedDraft> {
   const record = data.generations.find(r => r.id === id)
   if (record?.legacy) return { record, project: record.legacy.project }
@@ -91,12 +99,13 @@ export async function submitImage(
   at: number,
   references: Reference[],
   mode: 'background' | 'poster',
+  provider: ImageProvider,
 ) {
   const { account, prompt } = draft
   const slide = draft.pages[at]
   const { ratio, x, y, align, fontSize, title, subtitle } = slide
   const { id } = await request<{ id: string }>('generate', 'POST', {
-    provider: 'codex',
+    provider,
     draft,
     at,
     account,

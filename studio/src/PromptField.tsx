@@ -11,9 +11,11 @@ export type PromptProps = {
 export function PromptField({
   value: { text, original, disabled, onChange },
   place,
+  placeholder = '写下主题、画面和配文要求…',
 }: {
   value: PromptProps
   place: 'top' | 'bottom' | 'dialog'
+  placeholder?: string
 }) {
   const field = useRef<HTMLTextAreaElement>(null)
   const restoring = useRef(false)
@@ -77,7 +79,7 @@ export function PromptField({
         disabled={disabled}
         value={text}
         onChange={(e) => onChange(e.target.value, 'prompt')}
-        placeholder="写下主题、画面和配文要求…"
+        placeholder={placeholder}
       />
       {(inDialog || text.length > 1800) && (
         <span className="brief-count">{text.length} / 2000</span>

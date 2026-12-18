@@ -1,7 +1,9 @@
 import { presetSize, ratios } from '../shared/canvas.mjs'
-export { ratios }
+import { imageProviders } from '../shared/image-providers.mjs'
+export { imageProviders, ratios }
 
 export type Account = string
+export type ImageProvider = keyof typeof imageProviders
 export type Look = {
   series: string
   layout: string
@@ -30,7 +32,11 @@ export type Pic = {
     total: number
     caption: string
   }
-  generation?: { prompt: string; references: { id: string; roles: string[]; note: string }[] }
+  generation?: {
+    provider?: ImageProvider
+    prompt: string
+    references: { id: string; roles: string[]; note: string }[]
+  }
   look?: Look
 }
 export function matchesPic(p: Pic, query: string) {

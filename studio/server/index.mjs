@@ -9,6 +9,8 @@ import { check, imageCatalog, maxImageSize, studioRoot, StudioError } from './ca
 import { createStore, option, pageCanvas, text } from './store.mjs';
 import { recommend } from './ai.mjs';
 import { localCodex } from './codex.mjs';
+import { createImageApi } from './image-api.mjs';
+import { imageProviders } from '../shared/image-providers.mjs';
 import { accountSkills } from './account-skills.mjs';
 import { composePoster, checkContrast } from './poster.mjs';
 import { benchmarkSync } from './xhs-sync.mjs';
@@ -23,7 +25,7 @@ const upload = multer({
 }).array('files', 20);
 
 function imageRequest(body, gallery, store, looks) {
-  check(body?.provider === 'codex', '请使用本机 Codex 生图');
+  const provider = option(body?.provider, Object.keys(imageProviders), '生图方式');
   const key = store.account(body.account);
   const prompt = text(body.prompt, 2000, '总提示词', true);
   const canvas = pageCanvas(body);
@@ -33,7 +35,8 @@ function imageRequest(body, gallery, store, looks) {
   const layout = { x, y, fontSize, align: option(align, ['left','center','right'], '文字对齐'),
     title: text(title,500,'标题'), subtitle: text(subtitle,500,'副标题') };
   const selected = body.references ?? [];
-  check(Array.isArray(selected) && selected.length <= 9, '参考图最多 9 张');
+  const { limit } = imageProviders[provider];
+  check(Array.isArray(selected) && selected.length <= limit, '参考图最多 ' + limit + ' 张');
   const seen = new Set();
   const references = selected.map((ref, i) => {
     const id = text(ref?.id, 128, '图' + (i+1) + ' 的编号', true);
@@ -44,12 +47,15 @@ function imageRequest(body, gallery, store, looks) {
       roles.every(value => ['排版','构图','人物','配色','光影'].includes(value)), '请检查参考图用途');
     const note = text(ref.note ?? '',180,'参考要求').trim();
     const instruction = [roles.join('、'),note].filter(Boolean).join('：');
-    const source = looks.get(id);
+    const source = looks?.get(id);
     return { id, instruction, roles, note, look: source?.account === key ? source.look : undefined,
       path: gallery.resolveImage(id) };
   });
-  const mode = option(body.mode ?? (title || subtitle ? 'background' : 'poster'), ['poster','background'], '排版方式');
-  return { account:key, prompt, ...canvas, mode, layout, references, brand:store.brands().find(b => b.account === key) };
+  const mode = option(body.mode ?? (provider !== 'codex' || title || subtitle ? 'background' : 'poster'),
+    ['poster','background'], '排版方式');
+  check(provider === 'codex' || mode === 'background', '所选生图方式仅支持生成底图');
+  return { provider, account:key, prompt, ...canvas, mode, layout, references,
+    brand:provider === 'codex' ? store.brands().find(b => b.account === key) : undefined };
 }
 
 function fileName(original) {
@@ -77,7 +83,8 @@ function reportError(error, req, res, next) {
 }
 
 export function createStudio({
-  dataDir = join(studioRoot, 'data'), codex = localCodex, openXhs, fetchXhsImage, collectBrand, analyzeBrand,
+  dataDir = join(studioRoot, 'data'), codex = localCodex, imageApi = createImageApi(),
+  openXhs, fetchXhsImage, collectBrand, analyzeBrand,
 } = {}) {
   dataDir = resolve(dataDir);
   mkdirSync(dataDir, { recursive: true });
@@ -118,7 +125,12 @@ export function createStudio({
   }));
   api.get('/generations/:id', (req, res) => res.json(store.generation(req.params.id)));
   api.get('/health', (_req, res) => res.json({ app: 'xhs-ai-studio', ready: true }));
-  api.get('/image-providers', async (_req, res) => res.json(await codex.status()));
+  api.get('/image-providers', async (_req, res) => {
+    let status;
+    try { status = await codex.status(); }
+    catch { status = { codex:false, message:'无法连接本机 Codex' }; }
+    res.json({ codex:status.codex, message:status.message, ...imageApi.status() });
+  });
   function serveImage(res, file) {
     res.set('Cache-Control', 'private, max-age=86400');
     res.sendFile(file);
@@ -166,7 +178,7 @@ export function createStudio({
     const key = req.body?.account === undefined ? undefined : store.account(req.body.account);
     res.json({ posts: recommend({ posts: gallery.posts, query, account: key }) });
   });
-  // One local Codex task at a time. The browser polls by random ID, never resubmits a generation.
+  // One generation at a time. The browser polls by random ID and never resubmits a generation.
   const jobs = new Map();
   const imageIndex = () => new Map(gallery.posts.flatMap(p => p.images.map(img => [img.id, img])));
   function resolveSkills({account, prompt, layout, references, brand}, copyOnly = false) {
@@ -193,7 +205,7 @@ export function createStudio({
     check(Array.isArray(ids) && ids.length <= 20, '每篇最多 20 张配图');
     check(prompt || ids.length || previous?.noteTitle.trim() || previous?.caption.trim(), '请填写主题或添加配图');
     const pictures = ids.map(id => ({path: gallery.resolveImage(text(id, 128, '图片编号', true))}));
-    check(!busy, 'Codex 正在创作，请稍后再试', 429);
+    check(!busy, '上一项创作还在进行，请稍后再试', 429);
     busy = true;
     try {
       const looks = imageIndex();
@@ -215,7 +227,7 @@ export function createStudio({
   api.post('/generate', (req, res) => {
     check(!importing.running(), '正在导入品牌，请稍后创作', 409);
     check(req.is('application/json'), '请提交正确的生图请求', 415);
-    const input = imageRequest(req.body, gallery, store, imageIndex());
+    const input = imageRequest(req.body, gallery, store, req.body?.provider === 'codex' ? imageIndex() : null);
     // The snapshot stays on this machine. Only the rendering request goes to the provider.
     const at = req.body.at ?? 0;
     const draft = store.project(req.body.draft ?? {
@@ -226,28 +238,39 @@ export function createStudio({
     check(draft.account === input.account && Number.isInteger(at) && draft.pages[at]?.ratio === input.ratio &&
       JSON.stringify(draft.pages[at].size) === JSON.stringify(input.size), '请检查生成页面和账号');
     draft.prompt = req.body.prompt;
-    check(!busy, 'Codex 正在创作，请稍后再试', 429);
-    Object.assign(input, resolveSkills(input));
+    check(!busy, '上一项创作还在进行，请稍后再试', 429);
+    const {provider, prompt, references} = input;
+    if (provider === 'codex') Object.assign(input, resolveSkills(input));
+    else check(imageApi.status()[provider], '请先配置所选平台的生图密钥，然后重新检测', 503);
     busy = true;
-    const job = { id:randomUUID(), status:'running', stage:'准备参考图' };
+    const job = { id:randomUUID(), provider, status:'running', stage:'准备参考图' };
     if (jobs.size >= 25) jobs.delete(jobs.keys().next().value);
     jobs.set(job.id, job);
     res.status(202).json({ id: job.id });
     void (async () => {
       try {
-        const {buffer, copy, poster:plan} = await codex.generate(input, stage => { job.stage = stage; });
+        let buffer, copy, poster = null;
+        const generation = { provider, prompt, references:references.map(({id,roles,note}) => ({id,roles,note})) };
+        if (provider === 'codex') {
+          const result = await codex.generate(input, stage => { job.stage = stage; });
+          buffer = result.buffer;
+          copy = result.copy;
+          poster = composePoster(input, result.poster);
+          await checkContrast(poster, buffer, input.ratio);
+          generation.skills = { image:input.skills.image.name, copy:input.skills.copy.name };
+        } else {
+          job.stage = '正在生成底图';
+          buffer = await imageApi.generate({ provider, prompt,
+            references:references.map(({path,instruction}) => ({path,instruction})) });
+        }
         job.stage = '整理图文';
-        const poster = composePoster(input, plan);
-        await checkContrast(poster, buffer, input.ratio);
         let record;
-        const [asset] = await gallery.addAssets([{ name:input.prompt.slice(0,64), buffer }],
-          { kind:'generated', account:input.account, generation: {
-            prompt:input.prompt, references:input.references.map(({id,roles,note}) => ({id,roles,note})),
-            skills: { image: input.skills.image.name, copy: input.skills.copy.name }
-          } }, item => { record = store.recordGeneration(item, draft, at, poster, copy); });
+        const [asset] = await gallery.addAssets([{ name:prompt.slice(0,64), buffer }],
+          { kind:'generated', account:input.account, generation },
+          item => { record = store.recordGeneration(item, draft, at, poster, copy); });
         Object.assign(job, { status:'done', stage:'生成完成', asset, record, copy, poster, ratio:input.ratio, size:input.size });
       } catch (err) {
-        const error = err instanceof StudioError ? err.message : '生成未完成，请检查本机 Codex 或网络连接';
+        const error = err instanceof StudioError ? err.message : '生成未完成，请检查生图服务或网络连接';
         Object.assign(job, { status:'failed', stage:'未完成', error });
       } finally {
         busy = false;
@@ -288,7 +311,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const { app, db } = createStudio();
   const server = app.listen(port, '127.0.0.1', error => {
     if (error) throw error;
-    console.log('UNION Studio · Codex http://127.0.0.1:' + port);
+    console.log('UNION Studio http://127.0.0.1:' + port);
   });
   for (const signal of ['SIGINT','SIGTERM']) process.once(signal, () => {
     server.close(() => { db.close(); process.exit(0); });

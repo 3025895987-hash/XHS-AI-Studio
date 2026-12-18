@@ -1,7 +1,7 @@
 import { Clock3 } from 'lucide-react'
 import type { Account, Ctx, GeneratedDraft, Generation, Pic, Slide } from './lib'
 import { Artwork } from './ui'
-import { versionName } from './generation'
+import { imageSource, versionName } from './generation'
 
 export type Shelf = 'assets' | 'page' | 'all'
 export type Preview = { pic: Pic; draft?: GeneratedDraft }
@@ -37,6 +37,7 @@ export function GenerationList({
             <div className="record-info">
               <b>{versionName(r)}{r.id === page.imageId && <span>使用中</span>}</b>
               <p>{r.title}</p>
+              <small>{imageSource(ctx.pics.get(r.id))}</small>
               {r.createdAt && <time>{new Date(r.createdAt).toLocaleString('zh-CN', {
                 month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
               })}</time>}

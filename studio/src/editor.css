@@ -255,6 +255,10 @@
   -webkit-box-orient: vertical;
   overflow-wrap: anywhere;
 }
+.record-info small:not(:empty) {
+  display: block;
+  color: var(--green);
+}
 .record-info time, .preview-info time {
   color: #67746e;
   font-size: 12px;
