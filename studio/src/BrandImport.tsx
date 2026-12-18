@@ -121,7 +121,8 @@ export function BrandImport({ ctx, close, refreshBrands }: Props) {
           <p className="hint" id="brand-analysis-cost">
             {service.viaApi ? '账号名、笔记文字和缩略图将发送给 OpenAI，按用量计费。' : '使用 Codex 分析，消耗当前账号的额度。'}
           </p>
-          <OpenAIKeyStatus check={service.keyCheck} />
+          <OpenAIKeyStatus check={service.keyCheck} open={ctx.openKeys} disabled={busy}
+            clear={() => service.setViaApi(true)} />
           <div className="row brand-actions">
             <button className="btn primary" type="submit" disabled={busy || !service.keyCheck.ready || !input.trim()}>
               {pending === 'start' ? '正在导入…' : job?.needsLogin ? '登录小红书并重试'

@@ -3,6 +3,7 @@ import { isAbsolute, join } from 'node:path';
 import { parseEnv } from 'node:util';
 import sharp from 'sharp';
 import { createEditorialApi } from './openai-editorial.mjs';
+import { localKeys } from './local-keys.mjs';
 import { check, maxImageSize, studioRoot, StudioError } from './catalog.mjs';
 import { imageProviders } from '../shared/image-providers.mjs';
 
@@ -156,15 +157,17 @@ async function readImage(response, provider) {
   return image;
 }
 
-export function createImageApi({ directory = studioRoot, env = process.env, fetch = globalThis.fetch } = {}) {
+export function createImageApi({ directory = studioRoot, keyDir = join(directory, 'data', 'keys'),
+  env = process.env, fetch = globalThis.fetch } = {}) {
+  const local = localKeys(keyDir, () => settings(directory, env));
   function status() {
-    const { keys } = settings(directory, env);
+    const { keys } = local.resolve();
     return Object.fromEntries(apiNames.map(id => [id, Boolean(keys[id])]));
   }
 
   async function generate({ provider, prompt, references = [], brief }) {
     check(apiNames.includes(provider), '请选择生图模型');
-    const { keys, openaiModel } = settings(directory, env);
+    const { keys, openaiModel } = local.resolve();
     check(keys[provider], '请先配置 ' + imageProviders[provider].service + ' 密钥', 503);
     check(typeof prompt === 'string' && prompt.trim() && prompt.trim().length <= 2000, '请输入 1 至 2000 字的画面描述');
     check(Array.isArray(references) && references.length <= imageProviders[provider].limit, '请检查参考图数量');
@@ -190,9 +193,9 @@ export function createImageApi({ directory = studioRoot, env = process.env, fetc
   const editorial = createEditorialApi({
     fetch,
     getSettings() {
-      const { keys, textModel } = settings(directory, env);
+      const { keys, textModel } = local.resolve();
       return { key:keys.openai, model:textModel };
     },
   });
-  return { status, generate, editorial };
+  return { status, generate, editorial, keyManager:local.manager };
 }

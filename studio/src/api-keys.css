@@ -1,0 +1,129 @@
+dialog.api-keys-dialog {
+  width: 536px;
+  overflow-wrap: anywhere;
+}
+.api-keys-dialog .key-intro,
+.api-keys-dialog .key-source,
+.api-keys-dialog .key-storage,
+.api-keys-dialog .key-error,
+.api-keys-dialog .key-success {
+  margin-top: 9px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: #57675f;
+}
+.key-platforms {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+  margin: 20px 0;
+}
+.key-provider {
+  padding: 12px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+}
+.key-provider:not(:disabled):hover {
+  border-color: #86b09e;
+}
+.key-provider[aria-pressed='true'] {
+  border-color: var(--green);
+  background: var(--light);
+  color: var(--green);
+}
+.key-provider span {
+  display: flex;
+  gap: 5px;
+  justify-content: center;
+  align-items: center;
+  font-size: 12px;
+  margin-top: 4px;
+  color: #67756e;
+}
+.key-provider span::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  background: #b2bcb8;
+  border-radius: 50%;
+}
+.key-provider .key-ready {
+  color: var(--green);
+}
+.key-provider .key-ready::before {
+  background: #278858;
+}
+.key-heading {
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+.key-heading label {
+  font-weight: 600;
+}
+.key-heading span {
+  font-size: 12px;
+  color: #57675f;
+}
+.key-field {
+  position: relative;
+}
+.key-field svg {
+  position: absolute;
+  top: 14px;
+  left: 13px;
+  color: #68776f;
+}
+.key-field input {
+  width: 100%;
+  height: 44px;
+  padding-left: 38px;
+}
+.api-keys-dialog .key-storage {
+  margin-top: 15px;
+  padding: 11px 13px;
+  border-radius: 9px;
+  background: var(--nav);
+}
+.key-actions {
+  justify-content: flex-end;
+  margin-top: 20px;
+  flex-wrap: wrap;
+}
+.key-delete {
+  color: #ad4230;
+  margin-right: auto;
+  gap: 5px;
+  font-size: 13px;
+  min-height: 36px;
+}
+.key-remove p {
+  margin-top: 7px;
+}
+.api-keys-dialog .key-success {
+  color: var(--green);
+}
+.api-keys-dialog .key-error {
+  color: #ad3824;
+}
+.key-actions .key-danger {
+  color: white;
+  background: #ae3926;
+  border-color: #ae3926;
+}
+.key-actions .key-danger:not(:disabled):hover {
+  color: white;
+  background: #942c1c;
+  border-color: #942c1c;
+}
+@media (max-width: 420px) {
+  .key-platforms {
+    gap: 6px;
+  }
+  .key-provider {
+    padding: 10px 2px;
+    font-size: 13px;
+  }
+  .key-actions .btn {
+    padding: 0 10px;
+  }
+}

@@ -4,6 +4,7 @@ export { imageProviders, ratios }
 
 export type Account = string
 export type ImageProvider = keyof typeof imageProviders
+export type ApiProvider = Exclude<ImageProvider, 'codex'>
 export type Look = {
   series: string
   layout: string
@@ -147,6 +148,7 @@ export type Ctx = {
   gallery: ReadonlyMap<string, Pic>
   pics: ReadonlyMap<string, Pic>
   notify: (text: string) => void
+  openKeys: (provider: ApiProvider, refresh: () => void) => void
   star: (id: string) => Promise<void>
   upload: (files: File[], kind?: Pic['kind'], source?: string, account?: Account) => Promise<Pic[]>
 }

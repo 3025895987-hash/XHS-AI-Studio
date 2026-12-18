@@ -85,7 +85,7 @@ function reportError(error, req, res, next) {
 }
 
 export function createStudio({
-  dataDir = join(studioRoot, 'data'), codex = localCodex, imageApi = createImageApi(),
+  dataDir = join(studioRoot, 'data'), codex = localCodex, imageApi = createImageApi({keyDir:join(dataDir,'keys')}),
   openXhs, fetchXhsImage, collectBrand, analyzeBrand,
 } = {}) {
   dataDir = resolve(dataDir);
@@ -127,6 +127,23 @@ export function createStudio({
   }));
   api.get('/generations/:id', (req, res) => res.json(store.generation(req.params.id)));
   api.get('/health', (_req, res) => res.json({ app: 'xhs-ai-studio', ready: true }));
+  api.get('/keys', (_req, res) => res.json(imageApi.keyManager.status()));
+  function updateKey(req, res) {
+    check(req.get('origin'), '请在本机工作台管理密钥', 403);
+    check(req.is('application/json'), '请提交正确的配置', 415);
+    check(!busy && !importing.running(), '请在当前创作或导入完成后再更改密钥。', 409);
+    const body = req.body;
+    const save = req.method === 'PUT';
+    check(body && !Array.isArray(body) && (save
+      ? Object.keys(body).length === 1 && Object.hasOwn(body, 'key')
+      : Object.keys(body).length === 0), '请检查密钥配置');
+    const manager = imageApi.keyManager;
+    if (save) manager.save(req.params.provider, body.key);
+    else manager.remove(req.params.provider);
+    res.json(manager.status());
+  }
+  api.put('/keys/:provider', updateKey);
+  api.delete('/keys/:provider', updateKey);
   api.get('/image-providers', async (req, res) => {
     if (req.query.mode === 'api') return res.json(imageApi.status());
     let status;

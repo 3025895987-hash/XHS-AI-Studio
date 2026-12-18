@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -17,7 +18,8 @@ test('仅使用 OpenAI API 从品牌分析到图文排版、看图配文、改�
   const tmp = join(studioRoot, 'tmp');
   await mkdir(tmp, { recursive: true });
   const directory = await mkdtemp(join(tmp, 'api-workflow-'));
-  const env = { OPENAI_API_KEY: 'test-only', OPENAI_TEXT_MODEL: 'test-text', OPENAI_IMAGE_MODEL: 'test-image' };
+  const env = { OPENAI_TEXT_MODEL: 'test-text', OPENAI_IMAGE_MODEL: 'test-image' };
+  const key = 'sk-proj-' + randomUUID();
   const url = 'https://www.xiaohongshu.com/user/profile/690000000000000000000001';
   const size = { width: 240, height: 320 };
   const png = background => sharp({ create: { ...size, channels: 3, background } }).png().toBuffer();
@@ -48,9 +50,9 @@ test('仅使用 OpenAI API 从品牌分析到图文排版、看图配文、改�
   t.after(() => { server.close(); server.closeAllConnections(); db.close(); });
   await once(server, 'listening');
   const origin = 'http://127.0.0.1:' + server.address().port;
-  async function api(path, body, expected = 200) {
+  async function api(path, body, expected = 200, method = body ? 'POST' : 'GET') {
     const response = await direct(origin + '/api/' + path, {
-      method: body ? 'POST' : 'GET', body: JSON.stringify(body), redirect: 'manual',
+      method, body: JSON.stringify(body), redirect: 'manual',
       headers: { origin, 'content-type': 'application/json' },
     });
     assert.equal(response.status, expected, path);
@@ -69,6 +71,9 @@ test('仅使用 OpenAI API 从品牌分析到图文排版、看图配文、改�
     assert.fail(path + ' 超时');
   }
 
+  assert.equal((await api('image-providers?mode=api')).openai, false);
+  assert.equal((await api('keys/openai', { key }, 200, 'PUT')).openai.source, 'workspace');
+  assert.equal(upstream.mock.callCount(), 0);
   assert.deepEqual(await api('image-providers?mode=api'), { openai: true, minimax: false, seedream: false });
   const provider = 'openai';
   const { job } = await api('brand-import', { provider, input: url }, 202);
@@ -101,7 +106,7 @@ test('仅使用 OpenAI API 从品牌分析到图文排版、看图配文、改�
   assert.equal(blocked.mock.callCount(), 0);
   assert.equal(upstream.mock.callCount(), 5);
   const [analysis, render, plan, write, edit] = upstream.mock.calls.map(({ arguments: [, init] }) => {
-    assert.equal(init.headers.Authorization, 'Bearer ' + env.OPENAI_API_KEY);
+    assert.ok(init.headers.Authorization === 'Bearer ' + key);
     if (init.body instanceof FormData) return init.body;
     const body = JSON.parse(init.body);
     assert.equal(body.model, env.OPENAI_TEXT_MODEL);

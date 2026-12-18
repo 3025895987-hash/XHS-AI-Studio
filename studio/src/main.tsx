@@ -11,6 +11,7 @@ import {
   FileStack,
   FolderOpen,
   Images,
+  KeyRound,
   Layers,
   LayoutGrid,
   Menu,
@@ -25,6 +26,7 @@ import {
 } from 'lucide-react'
 import {
   type Account,
+  type ApiProvider,
   type Ctx,
   type Library,
   type Pic,
@@ -56,6 +58,7 @@ import {
 } from './ui'
 import { Benchmarks, Brands } from './Manage'
 import { BrandImport } from './BrandImport'
+import { ApiKeys } from './ApiKeys'
 import { useBenchmarkSync } from './benchmarkSync'
 import { Editor } from './Editor'
 import { pendingJob, readGeneration, versionName, waitForImage, withLegacyGenerations } from './generation'
@@ -545,6 +548,7 @@ function App() {
     [mobile, menu] = useState(false)
   const [account, setAccount] = useState<Account>('')
   const [importing, setImporting] = useState(false)
+  const [keyDialog, setKeyDialog] = useState<{ provider: ApiProvider; refresh?: () => void }>()
   const [help, tips] = useState(false),
     [view, open] = useState<{ post: Post; at?: number; brief?: ComposerState }>(),
     [project, edit] = useState<Project>()
@@ -720,6 +724,7 @@ function App() {
     gallery,
     pics,
     notify,
+    openKeys: (provider, refresh) => setKeyDialog({ provider, refresh }),
     star: async (id) => {
       try {
         const result = await request<{ favorites: string[] }>('favorites/' + id, 'PUT', {
@@ -822,6 +827,16 @@ function App() {
                 </button>
               </div>
             ))}
+            <button
+              title="API 密钥" aria-label="API 密钥" aria-haspopup="dialog"
+              onClick={() => {
+                menu(false)
+                setKeyDialog({ provider: 'openai' })
+              }}
+            >
+              <KeyRound size={19} />
+              <span>API 密钥</span>
+            </button>
           </nav>
           <div className="nav-bottom">
             <button
@@ -1016,6 +1031,13 @@ function App() {
             <p>选择分层 PSD 保留新增的文字和图层。整篇打包可获取每页的 PSD、PNG 和一份笔记文案。</p>
           </div>
         </Modal>
+      )}
+      {keyDialog && (
+        <ApiKeys initial={keyDialog.provider} fromTask={!!keyDialog.refresh}
+          close={() => {
+            setKeyDialog(undefined)
+            keyDialog.refresh?.()
+          }} />
       )}
       {msg && (
         <div className="toast" role="status">

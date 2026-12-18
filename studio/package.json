@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "start": "node server/index.mjs",
     "test": "node --test \"server/*.test.mjs\"",
-    "qa": "node qa/verify.mjs"
+    "qa": "node qa/verify.mjs && node qa/keys.mjs"
   },
   "dependencies": {
     "@napi-rs/canvas": "^1.2.1",

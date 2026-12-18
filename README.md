@@ -32,13 +32,21 @@ npm start
 
 ## 使用 OpenAI API 完成一篇图文
 
-1. **配置密钥**　在 Windows 上双击 `studio/配置OpenAI密钥.cmd`，按提示输入项目密钥。其他系统可在 `studio/.env` 中写入一行 `OPENAI_API_KEY=你的项目密钥`，或在启动服务前设置同名环境变量。只需选一种方式。
+1. **配置密钥**　打开工作台，点左侧导航的「API 密钥」，选「OpenAI」，粘贴自己的项目密钥，点「保存密钥」。手机尺寸的窗口先点左上角菜单。只用 OpenAI 就能完成以下全部步骤。
 2. **分析品牌**　点「新增品牌」，粘贴主页链接，勾选「使用 OpenAI API 分析」，点「导入品牌」。核对分析结果后启用品牌。若仅想先试创作，可直接选用内置品牌。
 3. **生成图文**　在编辑器点「AI 生成图文」，勾选「使用 API」，选择「OpenAI · GPT Image」。空白页选「完整初稿」，已有文字时选「重新排版」。输入主题与要求，检查参考图，点「生成并应用」或「生成并替换」。
 4. **只改配文**　在「标题与配文」点「AI 写配文」或「AI 再写一版」，勾选「使用 OpenAI API 写配文」。可以按主题写，也可以用已有配图辅助写作。改稿时可预览新文案，保留原文或应用新稿，无需重新生图。
 5. **检查并导出**　核对海报上的文字、笔记标题和正文，保存后导出 PNG、分层 PSD 或整篇 ZIP。
 
 默认勾选 API。品牌分析、生图和单独写配文可分别选择，取消对应勾选即可使用 Codex。选择 API 时无需安装或启动 Codex。若希望构建时默认选中 Codex，可在构建前设置 `VITE_API_DEFAULT=codex`。密钥应使用服务端变量，切勿放入 `VITE_` 开头的变量。
+
+### 在工作台管理密钥
+
+品牌分析、生图或写配文时，如果缺少密钥，直接点「配置密钥」即可。保存后会回到原来的窗口，保留输入内容。需要更换时，在「API 密钥」选择对应平台并粘贴新密钥，点「更换密钥」。删除前需要确认。
+
+- 每个工作台实例的所有品牌共用这组密钥，请只在可信电脑上配置。已保存的密钥不会回填到页面。保存和重新检测只检查本机配置，不调用模型，也不验证账户余额或权限。
+- 页面保存的密钥位于 `studio/data/keys/`，重启后仍然有效。Windows 使用当前用户的系统加密功能保护文件。其他系统以仅文件所有者可读写的权限保存明文。请勿将该目录纳入公开备份或分享给他人。
+- 页面配置优先于同平台已有的环境变量和配置文件。删除只移除通过工作台保存的密钥，如有其他配置会恢复使用。若需撤销已签发的密钥，请到对应平台操作。
 
 ### 模型与计费
 
@@ -63,9 +71,11 @@ OpenAI 的品牌分析、排版与配文默认通过 Responses API 使用 `gpt-5
 | Seedream 5.5（火山方舟） | `doubao-seedream-5-5-261028` | 1 张 | `ARK_API_KEY` | `配置Seedream密钥.cmd` |
 | GPT Image（OpenAI） | `gpt-image-2` | 1 张 | `OPENAI_API_KEY` | `配置OpenAI密钥.cmd` |
 
-只需配置所选平台。Windows 脚本在本机以明文写入配置文件，限制文件访问权限，已有文件会保留。如已存在 `studio/.env`，请按 `变量名=值` 每行填写一项。
+### 可选的脚本与环境变量
 
-工作台优先读取进程环境变量，其次是 `studio/.env.minimax` 或 `studio/.env.seedream` 中对应的密钥，再读取 `studio/.env`。如需沿用本机另一份 OpenAI 配置，可在 `studio/.env` 中把 `OPENAI_ENV_FILE` 设为可信配置文件的本机绝对路径。仅在前面未配置 OpenAI 密钥时，工作台才从该文件读取 `OPENAI_API_KEY`。
+使用页面配置后，无需再运行脚本。也可以在启动前设置上表中的环境变量，或在 `studio/.env` 中按 `变量名=值` 每行填写一项。Windows 脚本在本机以明文写入配置文件，限制文件访问权限，已有文件会保留。
+
+没有页面配置时，工作台优先使用进程环境变量，其次是 `studio/.env.minimax` 或 `studio/.env.seedream` 中对应的密钥，再使用 `studio/.env`。如需沿用本机另一份 OpenAI 配置，可在 `studio/.env` 中把 `OPENAI_ENV_FILE` 设为可信配置文件的本机绝对路径，作为最后的密钥来源。
 
 修改文件后点「重新检测」或重新打开对应窗口即可。更改进程环境变量后请重启服务。配置文件已加入 Git 忽略规则，请勿分享或提交密钥。
 
@@ -144,5 +154,6 @@ npm run qa
 | [品牌分析](studio/server/brand-analysis.mjs) · [账号风格](studio/server/account-skills.mjs) | 图片拼版、分析结果校验、画面和写作指引 |
 | [Codex 调用](studio/server/codex.mjs) · [排版](studio/server/poster.mjs) | 参考图处理、生成任务、文字图层与对比度 |
 | [生图 API](studio/server/image-api.mjs) · [任务路由](studio/server/index.mjs) | 密钥读取、参考图处理、平台请求与结果入库 |
+| [密钥管理](studio/src/ApiKeys.tsx) · [本机存储](studio/server/local-keys.mjs) | 分平台保存、更换、删除和检查配置 |
 | [OpenAI 图文接口](studio/server/openai-editorial.mjs) · [纯 API 全流程测试](studio/server/api-workflow.test.mjs) | 品牌分析、看图排版、配文与改写、存稿和导出验证 |
 | [编辑器](studio/src/Editor.tsx) · [存储](studio/server/store.mjs) · [导出](studio/server/export.mjs) | 多页编辑、历史版本、PNG、分层 PSD 和整篇打包 |

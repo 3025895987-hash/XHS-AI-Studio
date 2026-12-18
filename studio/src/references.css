@@ -360,6 +360,11 @@
   }
 }
 .api-transfer { margin: 0 0 8px; }
+.api-transfer .link,
+.image-status .link {
+  flex: none;
+  white-space: nowrap;
+}
 .ai-end [role='alert'] {
   font-size: 13px;
   margin: 0 0 6px;

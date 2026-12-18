@@ -185,6 +185,18 @@ svg {
 .api-key-status .link {
   white-space: nowrap;
 }
+.api-key-status .row {
+  margin-top: 7px;
+  gap: 14px;
+}
+.api-key-status .btn {
+  height: 34px;
+  font-size: 13px;
+}
+.manage-key {
+  font-size: 13px;
+  margin-top: 4px;
+}
 .file {
   display: none;
 }

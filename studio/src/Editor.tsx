@@ -1368,7 +1368,7 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
                     (imageIds.length ? '、配图缩略图' : '') + '发给 OpenAI，按量计费。'
                   : '使用 Codex 订阅额度。'}
               </p>
-              <OpenAIKeyStatus check={copyKey} />
+              <OpenAIKeyStatus check={copyKey} open={ctx.openKeys} disabled={!!loading} clear={() => fail('')} />
               <label htmlFor="copy-prompt">主题与写作要求</label>
               <textarea
                 id="copy-prompt"
@@ -1601,12 +1601,16 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
                 />
               </div>
               <div className="ai-end">
-                {viaApi && !locked && !overLimit && (
-                  <p className="hint api-transfer">
-                    提示词{apiPoster && '、品牌指引、新底图缩略图'}
-                    {references.length > 0 && '和所选的 ' + references.length + ' 张参考图'}
-                    将发送给 {imageProviders[apiService].service}。
-                  </p>
+                {viaApi && !locked && (
+                  <div className="row between hint api-transfer">
+                    {!overLimit && <span>
+                      提示词{apiPoster && '、品牌指引、新底图缩略图'}
+                      {references.length > 0 && '和所选的 ' + references.length + ' 张参考图'}
+                      将发送给 {imageProviders[apiService].service}。
+                    </span>}
+                    {ready && <button className="link" aria-haspopup="dialog"
+                      onClick={() => ctx.openKeys(apiService, checkConnection)}>管理密钥</button>}
+                  </div>
                 )}
                 {overLimit ? (
                   <p role="alert">
@@ -1646,16 +1650,23 @@ export function Editor({ ctx, initial, initialAt = 0, initialAI, back }: {
                     ) : connection === 'offline' ? (
                       <span role="status">未能连接工作台，请检查后重新检测。</span>
                     ) : apiProvider ? (
-                      <span role="status">
-                        {!ready ? '请先在本机配置 ' + apiProvider.key + '。'
-                          : apiPoster ? 'OpenAI 按量计费 · 1 次生图 + 1 次图文排版'
-                          : apiProvider.service + ' 按量计费 · 1 次生图'}
-                      </span>
+                      ready ? (
+                        <span role="status">{apiPoster ? 'OpenAI 按量计费 · 1 次生图 + 1 次图文排版'
+                          : apiProvider.service + ' 按量计费 · 1 次生图'}</span>
+                      ) : (
+                        <>
+                          <span role="status">未配置 {apiProvider.key}。</span>
+                          <button className="link" disabled={!!loading} onClick={checkConnection}>重新检测</button>
+                        </>
+                      )
                     ) : !ready ? (
                       <span role="status">{connection.message || '请登录 Codex 后重新检测。'}</span>
                     ) : null}
                   </div>
-                  {connection && !ready && !generating && !interrupted ? (
+                  {viaApi && connection && connection !== 'offline' && !ready && !generating && !interrupted ? (
+                    <button className="btn primary full" disabled={!!loading} aria-haspopup="dialog"
+                      onClick={() => ctx.openKeys(apiService, checkConnection)}>配置密钥</button>
+                  ) : connection && !ready && !generating && !interrupted ? (
                     <button
                       className="btn full"
                       disabled={!!loading}
